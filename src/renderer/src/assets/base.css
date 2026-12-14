@@ -24,10 +24,10 @@
   --star: #ffd60a;
 
   /* ---------- 形状 ----------
-     按钮和控件统一用胶囊大圆角；缩略图保持小圆角，让照片尽量占满画面。 */
+     按钮和控件统一用胶囊大圆角；缩略图用直角密铺，让照片严丝合缝铺满画面。 */
   --radius-pill: 999px;
   --radius-item: 10px;
-  --radius-cell: 4px;
+  --radius-cell: 0px;
 
   /* ---------- 尺寸 ---------- */
   --ctrl-h: 30px;
@@ -36,7 +36,7 @@
   --header-h: 52px;
   --toolbar-h: 103px;
   --cell: 132px;
-  --grid-gap: 4px;
+  --grid-gap: 2px;
 
   --font:
     'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont,

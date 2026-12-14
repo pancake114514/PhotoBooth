@@ -6,7 +6,7 @@ export const LAYOUT = {
   sidebarDefault: 200,
   sidebarMax: 400,
   sidebarCollapsed: 40,
-  separator: 6,
+  separator: 1,
   /** 主区最小宽度：工具栏控件按自然宽度排成一行的宽度（见 main.css 的 .toolbar-controls） */
   mainMin: 790,
   /** 窗口左右边框占用的宽度（Windows 约 16px），计算窗口最小宽度时要算进去 */
