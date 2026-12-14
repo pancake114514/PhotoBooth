@@ -686,6 +686,8 @@
   overflow: hidden;
   border-radius: var(--radius-cell);
   background: var(--bg-surface);
+  /* 卡片四周 2px 灰缝（与工具栏/侧边栏 --border 实色一致），用实色避免相邻卡片阴影叠色变亮 */
+  box-shadow: 0 0 0 var(--grid-gap) color-mix(in srgb, #fff 7%, var(--bg-app));
   cursor: zoom-in;
 }
 
