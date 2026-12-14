@@ -27,6 +27,10 @@ const api: Api = {
   copyImage: (path: string) => ipcRenderer.invoke('clipboard:copyImage', path),
   toggleFullscreen: () => ipcRenderer.invoke('window:toggleFullscreen'),
   setMinWidth: (width: number) => ipcRenderer.invoke('window:setMinWidth', width),
+  settings: {
+    get: () => ipcRenderer.invoke('settings:get'),
+    update: (patch) => ipcRenderer.invoke('settings:update', patch)
+  },
   onScanProgress: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, p: Parameters<typeof cb>[0]): void => cb(p)
     ipcRenderer.on('scan:progress', listener)

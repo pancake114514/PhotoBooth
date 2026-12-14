@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Photo } from '../../../shared/types'
+import type { LightboxWheelMode, Photo, SlideshowInterval } from '../../../shared/types'
 import LightboxSidePanel from './LightboxSidePanel'
 import Icon from './Icons'
 
@@ -10,6 +10,15 @@ interface Props {
   total: number
   /** 翻到已加载末尾时触发加载更多（地图等全量数据场景不传） */
   onLoadMore?: () => void
+  /** 滚轮行为：翻页（Ctrl+滚轮缩放）/ 直接缩放 */
+  wheelMode: LightboxWheelMode
+  /** 幻灯片每张停留时长（ms） */
+  slideshowInterval: SlideshowInterval
+  /** 幻灯片播到最后一张是否循环 */
+  slideshowLoop: boolean
+  /** 初始右侧信息栏是否展开 */
+  initialSideOpen: boolean
+  onSideOpenChange: (open: boolean) => void
   onClose: () => void
   onNavigate: (index: number) => void
   onSetRating: (photo: Photo, rating: number) => void
@@ -24,13 +33,18 @@ function Lightbox({
   index,
   total,
   onLoadMore,
+  wheelMode,
+  slideshowInterval,
+  slideshowLoop,
+  initialSideOpen,
+  onSideOpenChange,
   onClose,
   onNavigate,
   onSetRating,
   onSetFavorite
 }: Props): React.JSX.Element {
   const photo = photos[index]
-  const [sideOpen, setSideOpen] = useState(true)
+  const [sideOpen, setSideOpen] = useState(initialSideOpen)
   // 大图缩放：1 = 默认浏览比例（最小值），Ctrl+滚轮 上=放大 / 下=缩小
   const [zoom, setZoom] = useState(1)
   // 缩放中心（以鼠标指针为基准），用百分比表示在舞台内的位置
@@ -48,7 +62,6 @@ function Lightbox({
   const [fitMode, setFitMode] = useState<FitMode>('fit')
   // 幻灯片播放
   const [slideshow, setSlideshow] = useState(false)
-  const SLIDESHOW_INTERVAL = 3000 // 每张 3 秒
   const slideshowTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   // 全屏状态
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -119,6 +132,13 @@ function Lightbox({
   // 末尾且没有更多可加载 → 禁用下一张
   const noMoreNext = index >= photos.length - 1 && (!onLoadMore || photos.length >= total)
 
+  // 切换右侧 EXIF 信息栏并通知外层持久化
+  const toggleSide = useCallback((): void => {
+    const nextOpen = !sideOpen
+    setSideOpen(nextOpen)
+    onSideOpenChange(nextOpen)
+  }, [sideOpen, onSideOpenChange])
+
   // ===== 幻灯片播放 =====
   const stopSlideshow = useCallback(() => {
     setSlideshow(false)
@@ -128,19 +148,34 @@ function Lightbox({
   useEffect(() => {
     if (slideshow) {
       slideshowTimerRef.current = setInterval(() => {
-        // 到最后一张时停止播放
+        // 到最后一张时：开启循环则回到第一张，否则停止播放
         if (index >= photos.length - 1 && (!onLoadMore || photos.length >= total)) {
-          stopSlideshow()
+          if (slideshowLoop && photos.length > 1) {
+            goFirst()
+          } else {
+            stopSlideshow()
+          }
         } else {
           next()
         }
-      }, SLIDESHOW_INTERVAL)
+      }, slideshowInterval)
       return () => {
         if (slideshowTimerRef.current) clearInterval(slideshowTimerRef.current)
       }
     }
     return undefined
-  }, [slideshow, index, photos.length, total, onLoadMore, next, stopSlideshow])
+  }, [
+    slideshow,
+    slideshowInterval,
+    slideshowLoop,
+    index,
+    photos.length,
+    total,
+    onLoadMore,
+    next,
+    goFirst,
+    stopSlideshow
+  ])
 
   // ===== 切换全屏 =====
   const toggleFullscreen = useCallback(async (): Promise<void> => {
@@ -242,7 +277,7 @@ function Lightbox({
         case 'Tab':
           // 切换 EXIF 信息面板
           e.preventDefault()
-          setSideOpen((s) => !s)
+          toggleSide()
           break
         default:
           // Ctrl+C 复制图片
@@ -268,14 +303,15 @@ function Lightbox({
     resetView,
     showToast,
     cycleFitMode,
-    copyImage
+    copyImage,
+    toggleSide
   ])
 
-  // ===== Ctrl + 滚轮缩放 / 普通滚轮翻页 =====
+  // ===== 滚轮缩放 / 翻页（尊重设置中的 wheelMode） =====
   useEffect(() => {
     const onWheel = (e: WheelEvent): void => {
-      // Ctrl + 滚轮：缩放
-      if (e.ctrlKey) {
+      // 滚轮缩放模式，或翻页模式下按住 Ctrl：以鼠标为中心缩放
+      if (wheelMode === 'zoom' || e.ctrlKey) {
         e.preventDefault()
         const stage = stageRef.current
         if (stage) {
@@ -291,7 +327,7 @@ function Lightbox({
         return
       }
 
-      // 非 Ctrl 滚轮：翻页（带节流，避免滚轮事件过密）
+      // 翻页模式下普通滚轮：翻页（带节流，避免滚轮事件过密）
       if (wheelLockRef.current) return
       e.preventDefault()
       wheelLockRef.current = true
@@ -306,7 +342,7 @@ function Lightbox({
     }
     window.addEventListener('wheel', onWheel, { passive: false })
     return () => window.removeEventListener('wheel', onWheel)
-  }, [next, prev])
+  }, [next, prev, wheelMode])
 
   // 1:1 模式下检测图片是否溢出舞台（溢出时可拖动平移）
   useLayoutEffect(() => {
@@ -540,7 +576,11 @@ function Lightbox({
         {/* 幻灯片进度条 */}
         {slideshow && (
           <div className="slideshow-progress">
-            <div className="slideshow-progress-bar" />
+            <div
+              key={`${photo.id}-${slideshowInterval}`}
+              className="slideshow-progress-bar"
+              style={{ animationDuration: `${slideshowInterval}ms` }}
+            />
           </div>
         )}
 
@@ -555,7 +595,7 @@ function Lightbox({
         zoom={zoom}
         fitMode={fitMode}
         sideOpen={sideOpen}
-        onToggleSide={() => setSideOpen((s) => !s)}
+        onToggleSide={toggleSide}
         onSetRating={onSetRating}
         onSetFavorite={onSetFavorite}
       />

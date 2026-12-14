@@ -11,6 +11,7 @@ interface Props {
   onRemove: (id: number) => void
   onExpand: () => void
   onCancelScan: (id: number) => void
+  onOpenSettings: () => void
 }
 
 function Sidebar({
@@ -22,12 +23,27 @@ function Sidebar({
   onAdd,
   onRemove,
   onExpand,
-  onCancelScan
+  onCancelScan,
+  onOpenSettings
 }: Props): React.JSX.Element {
   if (collapsed) {
     return (
       <aside className="sidebar sidebar-collapsed" title="展开相册" onClick={onExpand}>
-        <Icon name="chevronRight" size={18} />
+        <span className="sidebar-collapsed-expand">
+          <Icon name="chevronRight" size={18} />
+        </span>
+        <button
+          type="button"
+          className="btn-icon sidebar-collapsed-settings"
+          title="设置"
+          aria-label="设置"
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenSettings()
+          }}
+        >
+          <Icon name="settings" size={16} />
+        </button>
       </aside>
     )
   }
@@ -112,6 +128,12 @@ function Sidebar({
           )
         })}
       </ul>
+      <div className="sidebar-footer">
+        <button type="button" className="sidebar-footer-btn" onClick={onOpenSettings}>
+          <Icon name="settings" size={16} />
+          <span>设置</span>
+        </button>
+      </div>
     </aside>
   )
 }

@@ -5,7 +5,8 @@ import * as db from './db'
 import { scanFolder, cancelScan } from './scanner'
 import { removeCacheFiles } from './thumbs'
 import { IMAGE_EXTS } from './scanner'
-import { LAYOUT, type PhotoListOptions } from '../shared/types'
+import { getSettings, updateSettings } from './settings'
+import { LAYOUT, type AppSettings, type PhotoListOptions } from '../shared/types'
 
 /** 校验 IPC 发送方来源，防止非应用页面的调用 */
 function assertSender(e: Electron.IpcMainInvokeEvent): void {
@@ -215,4 +216,8 @@ export function registerIpc(): void {
     )
     win.setMinimumSize(clamped, LAYOUT.minHeight)
   })
+
+  safeHandle('settings:get', () => getSettings())
+
+  safeHandle('settings:update', (_e, patch: Partial<AppSettings>) => updateSettings(patch))
 }

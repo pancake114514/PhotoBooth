@@ -58,6 +58,50 @@ export interface ScanProgress {
   message?: string
 }
 
+/** 大图滚轮行为：翻页（Ctrl+滚轮缩放） / 直接缩放（方向键翻页） */
+export type LightboxWheelMode = 'navigate' | 'zoom'
+
+/** 幻灯片播放间隔（ms） */
+export type SlideshowInterval = 2000 | 3000 | 5000 | 8000
+
+/** 打开大图时右侧信息栏的默认状态 */
+export type LightboxSidePanelMode = 'open' | 'closed' | 'remember'
+
+/** 地图底图标识 */
+export type BasemapId = 'amap' | 'amap-sat' | 'osm' | 'arcgis'
+
+/** OSM 底图代理模式：跟随系统 / 独立自定义代理 */
+export type OsmProxyMode = 'system' | 'custom'
+
+export interface AppSettings {
+  lightboxWheelMode: LightboxWheelMode
+  slideshowInterval: SlideshowInterval
+  slideshowLoop: boolean
+  lightboxSidePanelMode: LightboxSidePanelMode
+  /** 记住的上次信息栏开关状态（lightboxSidePanelMode === 'remember' 时使用） */
+  lightboxSideOpen: boolean
+  defaultBasemap: BasemapId
+  osmProxyMode: OsmProxyMode
+  /** OSM 自定义代理地址，如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080 */
+  osmProxyUrl: string
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  lightboxWheelMode: 'navigate',
+  slideshowInterval: 3000,
+  slideshowLoop: false,
+  lightboxSidePanelMode: 'open',
+  lightboxSideOpen: true,
+  defaultBasemap: 'amap',
+  osmProxyMode: 'system',
+  osmProxyUrl: ''
+}
+
+export interface SettingsUpdateResult {
+  settings: AppSettings
+  error?: string
+}
+
 /** 列表排序 */
 export type SortBy = 'taken_desc' | 'taken_asc' | 'filename'
 
@@ -118,5 +162,9 @@ export interface Api {
   toggleFullscreen: () => Promise<boolean>
   /** 按当前侧边栏宽度调整窗口最小宽度（窗口可以缩到刚好放下工具栏控件行） */
   setMinWidth: (width: number) => Promise<void>
+  settings: {
+    get: () => Promise<AppSettings>
+    update: (patch: Partial<AppSettings>) => Promise<SettingsUpdateResult>
+  }
   onScanProgress: (cb: (p: ScanProgress) => void) => () => void
 }

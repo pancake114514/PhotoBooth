@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import {
+  DEFAULT_SETTINGS,
   LAYOUT,
+  type AppSettings,
   type Folder,
   type Photo,
   type PhotoListOptions,
   type ScanProgress,
+  type SettingsUpdateResult,
   type SortBy
 } from '../../shared/types'
 import Sidebar from './components/Sidebar'
 import PhotoGrid from './components/PhotoGrid'
 import MapView from './components/MapView'
 import Lightbox from './components/Lightbox'
+import SettingsModal from './components/SettingsModal'
 import Icon from './components/Icons'
 import RatingStars from './components/RatingStars'
 import Dropdown, { type MenuOption } from './components/Dropdown'
@@ -115,6 +119,9 @@ function App(): React.JSX.Element {
   const [search, setSearch] = useState('')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(saved.sidebarCollapsed ?? false)
   const [cell, setCell] = useState(savedCell)
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [osmProxyVersion, setOsmProxyVersion] = useState(0)
   const sidebarPanelRef = usePanelRef()
   const [scanNotice, setScanNotice] = useState<{ id: number; text: string } | null>(null)
 
@@ -204,6 +211,7 @@ function App(): React.JSX.Element {
   useEffect(() => {
     const id = setTimeout(() => {
       void refreshFolders()
+      void window.api.settings.get().then(setSettings)
     }, 0)
     return () => clearTimeout(id)
   }, [refreshFolders])
@@ -370,6 +378,23 @@ function App(): React.JSX.Element {
     sidebarPanelRef.current?.expand()
   }, [sidebarPanelRef])
 
+  const handleUpdateSettings = useCallback(
+    async (patch: Partial<AppSettings>): Promise<SettingsUpdateResult> => {
+      const res = await window.api.settings.update(patch)
+      setSettings(res.settings)
+      if (!res.error && ('osmProxyMode' in patch || 'osmProxyUrl' in patch)) {
+        setOsmProxyVersion((v) => v + 1)
+      }
+      return res
+    },
+    []
+  )
+
+  const handleLightboxSideOpenChange = useCallback((open: boolean): void => {
+    setSettings((cur) => (cur.lightboxSideOpen === open ? cur : { ...cur, lightboxSideOpen: open }))
+    void window.api.settings.update({ lightboxSideOpen: open })
+  }, [])
+
   const activeFolder = folders.find((f) => f.id === activeId) ?? null
   const activeScan = activeId != null ? scanMap[activeId] : undefined
   const isScanning =
@@ -407,6 +432,7 @@ function App(): React.JSX.Element {
             onRemove={handleRemove}
             onExpand={handleSidebarExpand}
             onCancelScan={handleCancelScan}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         </Panel>
         <Separator className="sidebar-separator" />
@@ -548,6 +574,8 @@ function App(): React.JSX.Element {
               <MapView
                 photos={gpsPhotos}
                 total={gpsTotal}
+                defaultBasemap={settings.defaultBasemap}
+                osmProxyVersion={osmProxyVersion}
                 onOpenPhoto={(p) => {
                   // 用全部带 GPS 照片作为大图列表，保证左右切换可用
                   const i = gpsPhotos.findIndex((x) => x.id === p.id)
@@ -563,12 +591,23 @@ function App(): React.JSX.Element {
         // 大图数据实时取自当前视图数据源：网格分页 / 地图全部 GPS 照片
         const lbPhotos = lightbox.source === 'grid' ? photos : gpsPhotos
         if (lbPhotos[lightbox.index] == null) return null
+        const initialSideOpen =
+          settings.lightboxSidePanelMode === 'open'
+            ? true
+            : settings.lightboxSidePanelMode === 'closed'
+              ? false
+              : settings.lightboxSideOpen
         return (
           <Lightbox
             photos={lbPhotos}
             index={lightbox.index}
             total={lightbox.source === 'grid' ? total : gpsPhotos.length}
             onLoadMore={lightbox.source === 'grid' ? loadMore : undefined}
+            wheelMode={settings.lightboxWheelMode}
+            slideshowInterval={settings.slideshowInterval}
+            slideshowLoop={settings.slideshowLoop}
+            initialSideOpen={initialSideOpen}
+            onSideOpenChange={handleLightboxSideOpenChange}
             onClose={() => setLightbox(null)}
             onNavigate={(i) => setLightbox((s) => (s ? { ...s, index: i } : s))}
             onSetRating={handleSetRating}
@@ -576,6 +615,13 @@ function App(): React.JSX.Element {
           />
         )
       })()}
+      {settingsOpen && (
+        <SettingsModal
+          settings={settings}
+          onUpdate={handleUpdateSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   )
 }

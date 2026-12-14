@@ -7,6 +7,7 @@ import { registerSchemes, registerProtocols } from './protocols'
 import { closeDb, initDb } from './db'
 import { initThumbs } from './thumbs'
 import { registerIpc } from './ipc'
+import { initSettings } from './settings'
 import { LAYOUT } from '../shared/types'
 
 registerSchemes()
@@ -147,7 +148,7 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.photobooth')
 
   // 第二实例启动时：聚焦已有窗口
@@ -167,6 +168,7 @@ app.whenReady().then(() => {
 
   initDb(join(app.getPath('userData'), 'photobooth.db'))
   initThumbs(app.getPath('userData'))
+  await initSettings(app.getPath('userData'))
   registerProtocols()
   registerIpc()
 

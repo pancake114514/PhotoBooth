@@ -5,11 +5,11 @@ import 'leaflet/dist/leaflet.css'
 import 'leaflet.markercluster'
 import 'leaflet.markercluster/dist/MarkerCluster.css'
 import 'leaflet.markercluster/dist/MarkerCluster.Default.css'
-import type { Photo } from '../../../shared/types'
+import type { BasemapId, Photo } from '../../../shared/types'
 import { wgs84ToGcj02 } from '../utils/coord'
 
 interface BasemapDef {
-  id: string
+  id: BasemapId
   name: string
   url: string
   subdomains?: string
@@ -66,6 +66,10 @@ interface MapViewProps {
   photos: Photo[]
   /** 文件夹照片总数（含无 GPS），用于提示未显示数量 */
   total: number
+  /** 设置项中的默认底图 */
+  defaultBasemap: BasemapId
+  /** OSM 代理变更计数：变化时重载 OSM 瓦片 */
+  osmProxyVersion: number
   onOpenPhoto: (photo: Photo) => void
 }
 
@@ -129,8 +133,17 @@ function ClusterLayer({
   return null
 }
 
-function MapView({ photos, total, onOpenPhoto }: MapViewProps): React.JSX.Element {
-  const [basemapId, setBasemapId] = useState('amap') // 默认高德
+function MapView({
+  photos,
+  total,
+  defaultBasemap,
+  osmProxyVersion,
+  onOpenPhoto
+}: MapViewProps): React.JSX.Element {
+  // 记录用户在地图内手动切换的底图；当设置中的默认底图变更时自动同步到新默认底图
+  const [override, setOverride] = useState<{ base: BasemapId; id: BasemapId } | null>(null)
+  const basemapId: BasemapId =
+    override && override.base === defaultBasemap ? override.id : defaultBasemap
   const basemap = BASEMAPS.find((b) => b.id === basemapId) ?? BASEMAPS[0]
   const noGps = total - photos.length
 
@@ -138,7 +151,7 @@ function MapView({ photos, total, onOpenPhoto }: MapViewProps): React.JSX.Elemen
     <div className="map-view">
       <MapContainer center={[30, 105]} zoom={4} className="map-canvas" scrollWheelZoom>
         <TileLayer
-          key={basemap.id}
+          key={basemap.id === 'osm' ? `${basemap.id}-${osmProxyVersion}` : basemap.id}
           url={basemap.url}
           subdomains={basemap.subdomains}
           attribution={basemap.attribution}
@@ -151,7 +164,7 @@ function MapView({ photos, total, onOpenPhoto }: MapViewProps): React.JSX.Elemen
             key={b.id}
             className={b.id === basemapId ? 'on' : ''}
             title={b.name}
-            onClick={() => setBasemapId(b.id)}
+            onClick={() => setOverride({ base: defaultBasemap, id: b.id })}
           >
             {b.name}
           </button>
