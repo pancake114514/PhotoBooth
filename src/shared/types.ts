@@ -58,17 +58,15 @@ export interface ScanProgress {
   message?: string
 }
 
-/** 列表过滤：全部 / 仅收藏 / 评分 ≥ minRating */
-export type PhotoFilter = 'all' | 'favorite' | 'rated'
-
 /** 列表排序 */
 export type SortBy = 'taken_desc' | 'taken_asc' | 'filename'
 
 export interface PhotoListOptions {
-  filter?: PhotoFilter
-  /** filter 为 'rated' 时：只显示恰好该星数的照片（与 minRating 互斥，优先） */
+  /** 仅显示已收藏的照片（可与星级筛选叠加） */
+  favoriteOnly?: boolean
+  /** 只显示恰好该星数的照片（与 minRating 互斥，优先） */
   exactRating?: number
-  /** filter 为 'rated' 时：显示不少于该星数的照片 */
+  /** 显示不少于该星数的照片 */
   minRating?: number
   sortBy?: SortBy
   /** 文件名/路径关键字搜索 */

@@ -596,9 +596,12 @@
   min-height: 0;
   position: relative;
   overflow-y: auto;
+  /* 恒定预留右侧 10px 滚动条槽位，避免有无滚动条时右边距跳变 */
+  scrollbar-gutter: stable;
   /* 拖动窗口 / 侧边栏期间列模板被冻结：放不下的卡片裁掉，不出现横向滚动条 */
   overflow-x: hidden;
-  padding: 12px 12px 16px;
+  /* 左右视觉边距配平为 16px：左侧 = 6px(.sidebar-separator) + 10px；右侧 = 6px + 10px(滚动条槽位) */
+  padding: 12px 6px 16px 10px;
   display: grid;
   /* 单元格最小 132px，有余量时均分拉宽：行内不留右侧空档，窗口变化时列数随之增减 */
   grid-template-columns: repeat(auto-fill, minmax(var(--cell), 1fr));

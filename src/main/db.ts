@@ -138,17 +138,16 @@ function buildFilterWhere(
 ): { whereSql: string; params: Array<string | number> } {
   const where = ['folder_id = ?']
   const params: Array<string | number> = [folderId]
-  if (opts.filter === 'favorite') {
+  if (opts.favoriteOnly) {
     where.push('favorite = 1')
-  } else if (opts.filter === 'rated') {
-    if (opts.exactRating != null) {
-      // 精确星级：只显示恰好该星数的照片
-      where.push('rating = ?')
-      params.push(opts.exactRating)
-    } else {
-      where.push('rating >= ?')
-      params.push(opts.minRating ?? 1)
-    }
+  }
+  if (opts.exactRating != null) {
+    // 精确星级：只显示恰好该星数的照片
+    where.push('rating = ?')
+    params.push(opts.exactRating)
+  } else if (opts.minRating != null) {
+    where.push('rating >= ?')
+    params.push(opts.minRating)
   }
   pushSearchClause(where, params, opts.search)
   return { whereSql: where.join(' AND '), params }

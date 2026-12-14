@@ -17,3 +17,6 @@ reasonix.toml
 *.db-journal
 *.db-wal
 *.db-shm
+
+# 本地设计预览
+design-preview/

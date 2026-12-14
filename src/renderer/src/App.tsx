@@ -19,7 +19,7 @@ import { CELL_DEFAULT, clampCell } from './hooks/useGridReflow'
 
 const PAGE_SIZE = 120
 
-/** 相册基础过滤：全部 / 仅收藏（与星级筛选互斥） */
+/** 相册基础过滤：全部 / 仅收藏（收藏可与星级筛选叠加，点"全部"清空所有筛选） */
 type BaseFilter = 'all' | 'favorite'
 
 /** "大于 N 星"下拉选项；null 表示不限 */
@@ -177,11 +177,15 @@ function App(): React.JSX.Element {
   }, [view])
 
   const opts = useMemo<PhotoListOptions>(() => {
-    const base: PhotoListOptions = { sortBy, search: search || undefined }
-    // 星级筛选优先：点了几颗星就只看该星数；否则看"大于 N 星"下拉；都没有则用基础过滤
-    if (exactRating > 0) return { ...base, filter: 'rated', exactRating }
-    if (gtRating != null) return { ...base, filter: 'rated', minRating: gtRating + 1 }
-    return { ...base, filter }
+    const next: PhotoListOptions = { sortBy, search: search || undefined }
+    // 收藏与星级筛选可叠加；精确星级与"大于 N 星"互斥
+    if (filter === 'favorite') next.favoriteOnly = true
+    if (exactRating > 0) {
+      next.exactRating = exactRating
+    } else if (gtRating != null) {
+      next.minRating = gtRating + 1
+    }
+    return next
   }, [filter, exactRating, gtRating, sortBy, search])
   const optsRef = useRef(opts)
   useEffect(() => {
@@ -283,10 +287,9 @@ function App(): React.JSX.Element {
   // 当前过滤条件下该照片是否仍可见
   const matchesFilter = useCallback((p: Photo): boolean => {
     const o = optsRef.current
-    if (o.filter === 'favorite') return p.favorite === 1
-    if (o.filter === 'rated') {
-      return o.exactRating != null ? p.rating === o.exactRating : p.rating >= (o.minRating ?? 1)
-    }
+    if (o.favoriteOnly && p.favorite !== 1) return false
+    if (o.exactRating != null && p.rating !== o.exactRating) return false
+    if (o.minRating != null && p.rating < o.minRating) return false
     return true
   }, [])
 
@@ -319,12 +322,16 @@ function App(): React.JSX.Element {
     })
   }
 
-  // ---------- 过滤：基础（全部 / 收藏）与星级筛选互斥 ----------
-  const selectBase = (f: BaseFilter): void => {
+  // ---------- 过滤：收藏与星级筛选可叠加；"全部"清空全部筛选；精确星级与"大于 N 星"互斥 ----------
+  const clearFilters = (): void => {
     setLightbox(null)
-    setFilter(f)
+    setFilter('all')
     setExactRating(0)
     setGtRating(null)
+  }
+  const toggleFavoriteFilter = (): void => {
+    setLightbox(null)
+    setFilter((f) => (f === 'favorite' ? 'all' : 'favorite'))
   }
   /** 点第 N 颗星只显示 N 星照片；再点一次（传入 0）取消 */
   const selectExact = (n: number): void => {
@@ -472,22 +479,20 @@ function App(): React.JSX.Element {
                     onChange={(e) => setSearchInput(e.target.value)}
                   />
                 </label>
-                <div className="chips" role="radiogroup" aria-label="过滤">
+                <div className="chips" role="group" aria-label="过滤">
                   <button
                     type="button"
-                    role="radio"
-                    aria-checked={filter === 'all' && !ratingActive}
+                    aria-pressed={filter === 'all' && !ratingActive}
                     className={`chip${filter === 'all' && !ratingActive ? ' on' : ''}`}
-                    onClick={() => selectBase('all')}
+                    onClick={clearFilters}
                   >
                     全部
                   </button>
                   <button
                     type="button"
-                    role="radio"
-                    aria-checked={filter === 'favorite'}
+                    aria-pressed={filter === 'favorite'}
                     className={`chip${filter === 'favorite' ? ' on' : ''}`}
-                    onClick={() => selectBase('favorite')}
+                    onClick={toggleFavoriteFilter}
                   >
                     <Icon name="heart" size={12} filled className="ic-fav" />
                     收藏
