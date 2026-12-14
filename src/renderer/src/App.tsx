@@ -396,7 +396,29 @@ function App(): React.JSX.Element {
           <main className="main">
             <header className="toolbar">
               <div className="title-block">
-                <h1>{activeFolder ? activeFolder.name : '照片'}</h1>
+                <div className="title-row">
+                  <h1>{activeFolder ? activeFolder.name : '照片'}</h1>
+                  {activeFolder &&
+                    (isScanning ? (
+                      <button
+                        className="btn btn-round"
+                        title="取消扫描"
+                        aria-label="取消扫描"
+                        onClick={() => handleCancelScan(activeFolder.id)}
+                      >
+                        <Icon name="x" size={16} />
+                      </button>
+                    ) : (
+                      <button
+                        className="btn btn-round"
+                        title="重新扫描"
+                        aria-label="重新扫描"
+                        onClick={() => handleRescan(activeFolder.id)}
+                      >
+                        <Icon name="refresh" size={16} />
+                      </button>
+                    ))}
+                </div>
                 <span className="title-sub">
                   {isScanning && activeScan
                     ? activeScan.phase === 'walking'
@@ -405,17 +427,6 @@ function App(): React.JSX.Element {
                     : `${view === 'map' ? gpsTotal : total} 张`}
                 </span>
               </div>
-              {activeFolder &&
-                (isScanning ? (
-                  <button className="btn" onClick={() => handleCancelScan(activeFolder.id)}>
-                    取消扫描
-                  </button>
-                ) : (
-                  <button className="btn" onClick={() => handleRescan(activeFolder.id)}>
-                    <Icon name="refresh" size={15} />
-                    重新扫描
-                  </button>
-                ))}
               <div className="toolbar-controls">
                 <div className="seg" role="tablist" aria-label="视图">
                   <button
