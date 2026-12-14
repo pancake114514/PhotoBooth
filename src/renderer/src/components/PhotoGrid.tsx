@@ -1,18 +1,33 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Photo } from '../../../shared/types'
 import { formatDate } from '../utils/format'
+import { useGridReflow } from '../hooks/useGridReflow'
 import Icon from './Icons'
 
 interface Props {
   photos: Photo[]
   total: number
   loading: boolean
+  /** 卡片最小边长（px）：Ctrl + 滚轮缩放 */
+  cell: number
+  onCellChange: (cell: number) => void
   onLoadMore: () => void
   onOpen: (index: number) => void
 }
 
-function PhotoGrid({ photos, total, loading, onLoadMore, onOpen }: Props): React.JSX.Element {
+function PhotoGrid({
+  photos,
+  total,
+  loading,
+  cell,
+  onCellChange,
+  onLoadMore,
+  onOpen
+}: Props): React.JSX.Element {
   const sentinelRef = useRef<HTMLDivElement>(null)
+  // 网格容器用 state 持有：它挂载 / 卸载时都要重新挂上监听
+  const [grid, setGrid] = useState<HTMLDivElement | null>(null)
+  useGridReflow(grid, photos, cell, onCellChange)
 
   useEffect(() => {
     const el = sentinelRef.current
@@ -39,11 +54,12 @@ function PhotoGrid({ photos, total, loading, onLoadMore, onOpen }: Props): React
   }
 
   return (
-    <div className="grid">
+    <div className="grid" ref={setGrid} style={{ '--cell': `${cell}px` } as CSSProperties}>
       {photos.map((p, i) => (
         <figure
           key={p.id}
           className="cell"
+          data-id={p.id}
           onClick={() => onOpen(i)}
           onContextMenu={(e) => {
             e.preventDefault()

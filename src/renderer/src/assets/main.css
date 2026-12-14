@@ -594,7 +594,10 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+  position: relative;
   overflow-y: auto;
+  /* 拖动窗口 / 侧边栏期间列模板被冻结：放不下的卡片裁掉，不出现横向滚动条 */
+  overflow-x: hidden;
   padding: 12px 12px 16px;
   display: grid;
   /* 单元格最小 132px，有余量时均分拉宽：行内不留右侧空档，窗口变化时列数随之增减 */

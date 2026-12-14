@@ -15,6 +15,7 @@ import Lightbox from './components/Lightbox'
 import Icon from './components/Icons'
 import RatingStars from './components/RatingStars'
 import Dropdown, { type MenuOption } from './components/Dropdown'
+import { CELL_DEFAULT, clampCell } from './hooks/useGridReflow'
 
 const PAGE_SIZE = 120
 
@@ -51,6 +52,8 @@ interface UiState {
   gtRating?: number | null
   sortBy?: SortBy
   sidebarCollapsed?: boolean
+  /** 缩略图卡片最小边长（px） */
+  cell?: number
 }
 function loadUiState(): UiState {
   try {
@@ -90,6 +93,10 @@ function App(): React.JSX.Element {
   const savedFilter: BaseFilter = saved.filter === 'favorite' ? 'favorite' : 'all'
   const savedExact = clampExactRating(saved.exactRating)
   const savedGt = clampGtRating(saved.gtRating)
+  const savedCell =
+    typeof saved.cell === 'number' && Number.isFinite(saved.cell)
+      ? clampCell(saved.cell)
+      : CELL_DEFAULT
   const [folders, setFolders] = useState<Folder[]>([])
   const [activeId, setActiveId] = useState<number | null>(null)
   const [view, setView] = useState<View>(saved.view ?? 'grid')
@@ -107,6 +114,7 @@ function App(): React.JSX.Element {
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(saved.sidebarCollapsed ?? false)
+  const [cell, setCell] = useState(savedCell)
   const sidebarPanelRef = usePanelRef()
   const [scanNotice, setScanNotice] = useState<{ id: number; text: string } | null>(null)
 
@@ -148,6 +156,9 @@ function App(): React.JSX.Element {
   useEffect(() => {
     saveUiState({ sidebarCollapsed })
   }, [sidebarCollapsed])
+  useEffect(() => {
+    saveUiState({ cell })
+  }, [cell])
 
   // 搜索防抖：停止输入 300ms 后生效
   useEffect(() => {
@@ -523,6 +534,8 @@ function App(): React.JSX.Element {
                 photos={photos}
                 total={total}
                 loading={loading}
+                cell={cell}
+                onCellChange={setCell}
                 onLoadMore={loadMore}
                 onOpen={(i) => setLightbox({ source: 'grid', index: i })}
               />
