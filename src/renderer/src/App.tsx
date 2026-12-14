@@ -373,6 +373,10 @@ function App(): React.JSX.Element {
           panelRef={sidebarPanelRef}
           onResize={(size) => {
             setSidebarCollapsed(size.inPixels < 100)
+            // 窗口最小宽度跟随侧边栏宽度：窗口可以缩到刚好放下工具栏控件行
+            void window.api.setMinWidth(
+              size.inPixels + LAYOUT.separator + LAYOUT.mainMin + LAYOUT.frame
+            )
           }}
         >
           <Sidebar
@@ -391,30 +395,28 @@ function App(): React.JSX.Element {
         <Panel id="main" minSize={LAYOUT.mainMin}>
           <main className="main">
             <header className="toolbar">
-              <div className="toolbar-row">
-                <div className="title-block">
-                  <h1>{activeFolder ? activeFolder.name : '照片'}</h1>
-                  <span className="title-sub">
-                    {isScanning && activeScan
-                      ? activeScan.phase === 'walking'
-                        ? '正在扫描…'
-                        : `扫描中 ${activeScan.done} / ${activeScan.total}`
-                      : `${view === 'map' ? gpsTotal : total} 张`}
-                  </span>
-                </div>
-                {activeFolder &&
-                  (isScanning ? (
-                    <button className="btn" onClick={() => handleCancelScan(activeFolder.id)}>
-                      取消扫描
-                    </button>
-                  ) : (
-                    <button className="btn" onClick={() => handleRescan(activeFolder.id)}>
-                      <Icon name="refresh" size={15} />
-                      重新扫描
-                    </button>
-                  ))}
+              <div className="title-block">
+                <h1>{activeFolder ? activeFolder.name : '照片'}</h1>
+                <span className="title-sub">
+                  {isScanning && activeScan
+                    ? activeScan.phase === 'walking'
+                      ? '正在扫描…'
+                      : `扫描中 ${activeScan.done} / ${activeScan.total}`
+                    : `${view === 'map' ? gpsTotal : total} 张`}
+                </span>
               </div>
-              <div className="toolbar-row toolbar-controls">
+              {activeFolder &&
+                (isScanning ? (
+                  <button className="btn" onClick={() => handleCancelScan(activeFolder.id)}>
+                    取消扫描
+                  </button>
+                ) : (
+                  <button className="btn" onClick={() => handleRescan(activeFolder.id)}>
+                    <Icon name="refresh" size={15} />
+                    重新扫描
+                  </button>
+                ))}
+              <div className="toolbar-controls">
                 <div className="seg" role="tablist" aria-label="视图">
                   <button
                     type="button"

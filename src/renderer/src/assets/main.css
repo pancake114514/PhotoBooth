@@ -267,30 +267,32 @@
   min-width: 0;
 }
 
-/* 工具栏分两行：
-   第 1 行：相册名（左）+ 重新扫描（右，与第 2 行排序下拉右对齐、同宽）；
-   第 2 行：视图切换 / 搜索 / 过滤 / 星级筛选 / 排序，控件保持自然宽度，不换行、不压缩。
-   窗口过窄时由窗口最小宽度兜底（见 shared/types.ts 的 LAYOUT.mainMin），不做压缩。 */
+/* 工具栏分两行，用网格排布：
+   第 1 行：相册名（最左）+ 重新扫描（与第 2 行的排序下拉右对齐、同宽）；
+   第 2 行：视图切换 / 搜索 / 过滤 / 星级筛选 / 排序，整组在主区内居中。
+   中间列宽度 = 控件自然宽度，两侧列等宽，所以控件组始终居中；
+   控件保持自然宽度，不换行、不压缩；窗口过窄时由窗口最小宽度兜底。
+   safe center：万一放不下，退回靠左，左侧控件不会被裁掉。 */
 .toolbar {
   flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  justify-content: safe center;
+  align-items: center;
+  row-gap: 8px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
 }
 
-.toolbar-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
 .title-block {
+  grid-column: 1 / 3;
+  grid-row: 1;
+  justify-self: start;
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* 给"重新扫描"按钮留出位置，相册名过长时用省略号截断 */
+  max-width: calc(100% - var(--pill-w) - 10px);
   line-height: 1.25;
 }
 
@@ -309,15 +311,19 @@
   white-space: nowrap;
 }
 
-.toolbar-row > .btn {
-  flex: none;
+.toolbar > .btn {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
   width: var(--pill-w);
-  margin-left: auto;
 }
 
-/* 控件行：保持靠右排布；每个控件固定自然宽度 */
 .toolbar-controls {
-  justify-content: flex-end;
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .toolbar-controls > * {

@@ -8,7 +8,11 @@ export const LAYOUT = {
   sidebarCollapsed: 40,
   separator: 6,
   /** 主区最小宽度：工具栏控件按自然宽度排成一行的宽度（见 main.css 的 .toolbar-controls） */
-  mainMin: 870
+  mainMin: 790,
+  /** 窗口左右边框占用的宽度（Windows 约 16px），计算窗口最小宽度时要算进去 */
+  frame: 16,
+  /** 窗口最小高度 */
+  minHeight: 480
 } as const
 
 export interface Folder {
@@ -114,5 +118,7 @@ export interface Api {
   copyImage: (path: string) => Promise<{ ok: boolean }>
   /** 切换窗口全屏模式 */
   toggleFullscreen: () => Promise<boolean>
+  /** 按当前侧边栏宽度调整窗口最小宽度（窗口可以缩到刚好放下工具栏控件行） */
+  setMinWidth: (width: number) => Promise<void>
   onScanProgress: (cb: (p: ScanProgress) => void) => () => void
 }

@@ -5,7 +5,7 @@ import * as db from './db'
 import { scanFolder, cancelScan } from './scanner'
 import { removeCacheFiles } from './thumbs'
 import { IMAGE_EXTS } from './scanner'
-import type { PhotoListOptions } from '../shared/types'
+import { LAYOUT, type PhotoListOptions } from '../shared/types'
 
 /** 校验 IPC 发送方来源，防止非应用页面的调用 */
 function assertSender(e: Electron.IpcMainInvokeEvent): void {
@@ -202,5 +202,17 @@ export function registerIpc(): void {
     const newState = !win.isFullScreen()
     win.setFullScreen(newState)
     return newState
+  })
+
+  // 按当前侧边栏宽度调整窗口最小宽度：窗口可以缩到刚好放下工具栏控件行
+  safeHandle('window:setMinWidth', (e, width: number) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    if (!win || !Number.isFinite(width)) return
+    const rest = LAYOUT.separator + LAYOUT.mainMin + LAYOUT.frame
+    const clamped = Math.min(
+      LAYOUT.sidebarMax + rest,
+      Math.max(LAYOUT.sidebarMin + rest, Math.round(width))
+    )
+    win.setMinimumSize(clamped, LAYOUT.minHeight)
   })
 }

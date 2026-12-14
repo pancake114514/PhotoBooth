@@ -11,9 +11,9 @@ import { LAYOUT } from '../shared/types'
 
 registerSchemes()
 
-// 窗口最小尺寸：侧边栏拉到最宽时，主区仍能完整放下工具栏控件行（不压缩、不裁切）
-const MIN_WIDTH = LAYOUT.sidebarMax + LAYOUT.separator + LAYOUT.mainMin
-const MIN_HEIGHT = 480
+// 窗口最小尺寸：侧边栏拉到最宽时，主区仍能完整放下工具栏控件行（不压缩、不裁切）。
+// 渲染进程启动后会按实际侧边栏宽度调用 window:setMinWidth 收紧
+const MIN_WIDTH = LAYOUT.sidebarMax + LAYOUT.separator + LAYOUT.mainMin + LAYOUT.frame
 
 // 高德/卫星瓦片服务器对 TLS 1.3 握手存在兼容性问题（ERR_CONNECTION_CLOSED），
 // 强制使用 TLS 1.2 以绕过握手失败。
@@ -63,11 +63,11 @@ function createWindow(): void {
   const saved = loadWindowState()
   const mainWindow = new BrowserWindow({
     width: Math.max(saved?.width ?? 1280, MIN_WIDTH),
-    height: Math.max(saved?.height ?? 800, MIN_HEIGHT),
+    height: Math.max(saved?.height ?? 800, LAYOUT.minHeight),
     x: saved?.x,
     y: saved?.y,
     minWidth: MIN_WIDTH,
-    minHeight: MIN_HEIGHT,
+    minHeight: LAYOUT.minHeight,
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
