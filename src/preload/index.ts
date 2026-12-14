@@ -25,7 +25,16 @@ const api: Api = {
   thumbUrl: (thumbPath: string) => `thumbs://thumb/${thumbPath}`,
   photoUrl: (path: string) => `photo://local/?p=${encodeURIComponent(path)}`,
   copyImage: (path: string) => ipcRenderer.invoke('clipboard:copyImage', path),
+  getFullscreen: () => ipcRenderer.invoke('window:getFullscreen'),
   toggleFullscreen: () => ipcRenderer.invoke('window:toggleFullscreen'),
+  onFullscreenChange: (cb) => {
+    const listener = (_e: Electron.IpcRendererEvent, isFullscreen: boolean): void =>
+      cb(isFullscreen)
+    ipcRenderer.on('window:fullscreen-change', listener)
+    return () => {
+      ipcRenderer.removeListener('window:fullscreen-change', listener)
+    }
+  },
   setMinWidth: (width: number) => ipcRenderer.invoke('window:setMinWidth', width),
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),

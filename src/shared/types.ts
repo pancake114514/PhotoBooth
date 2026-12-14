@@ -133,7 +133,7 @@ export interface Api {
   folders: {
     list: () => Promise<Folder[]>
     add: () => Promise<Folder | null>
-    remove: (id: number) => Promise<void>
+    remove: (id: number) => Promise<boolean>
     rescan: (id: number) => Promise<void>
     cancelScan: (id: number) => Promise<void>
     /** 右键相册：弹出系统上下文菜单（在资源管理器中打开） */
@@ -158,8 +158,12 @@ export interface Api {
   photoUrl: (path: string) => string
   /** 复制图片到系统剪贴板；ok=false 表示读取/复制失败 */
   copyImage: (path: string) => Promise<{ ok: boolean }>
+  /** 查询窗口当前是否全屏 */
+  getFullscreen: () => Promise<boolean>
   /** 切换窗口全屏模式 */
   toggleFullscreen: () => Promise<boolean>
+  /** 订阅窗口全屏状态变化（含 F11 / 系统按钮触发） */
+  onFullscreenChange: (cb: (isFullscreen: boolean) => void) => () => void
   /** 按当前侧边栏宽度调整窗口最小宽度（窗口可以缩到刚好放下工具栏控件行） */
   setMinWidth: (width: number) => Promise<void>
   settings: {

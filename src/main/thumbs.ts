@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { extname, join } from 'path'
 import { existsSync, mkdirSync } from 'fs'
-import { readFile, readdir, stat, unlink } from 'fs/promises'
+import { readFile, readdir, rename, stat, unlink } from 'fs/promises'
 import sharp from 'sharp'
 import heicDecode from 'heic-decode'
 
@@ -164,13 +164,26 @@ export function generateThumb(filePath: string): Promise<ThumbResult> {
   return task
 }
 
+/** 原子写入图片文件：先写入临时文件再 rename，避免异常中断残留半截损坏缓存 */
+async function atomicToFile(pipeline: ReturnType<typeof sharp>, dest: string): Promise<void> {
+  const tmp = `${dest}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`
+  try {
+    await pipeline.toFile(tmp)
+    await rename(tmp, dest)
+  } catch (err) {
+    await unlink(tmp).catch(() => {
+      // 清理临时文件失败时忽略
+    })
+    throw err
+  }
+}
+
 /** 生成缩略图 sharp 通用配置（常规格式和 HEIC 共用） */
 function resizeThumb(img: ReturnType<typeof sharp>, thumbPath: string): Promise<void> {
-  return img
+  const pipeline = img
     .resize({ width: THUMB_SIZE, height: THUMB_SIZE, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 82 })
-    .toFile(join(thumbsDir, thumbPath))
-    .then(() => undefined)
+  return atomicToFile(pipeline, join(thumbsDir, thumbPath))
 }
 
 /** 常规格式缩略图生成（sharp 直接处理） */
@@ -178,8 +191,11 @@ async function generateThumbStandard(filePath: string, thumbPath: string): Promi
   const img = sharp(filePath, { failOn: 'none', limitInputPixels: 268_435_456 }).rotate()
   const meta = await img.metadata()
   await resizeThumb(img, thumbPath)
-  maybeCleanCache()
-  return { thumbPath, width: meta.width ?? null, height: meta.height ?? null }
+  // sharp.metadata() 返回旋转前原始尺寸；EXIF Orientation 5–8 旋转 90°/270°，需交换宽高
+  const rotated90 = meta.orientation != null && meta.orientation >= 5 && meta.orientation <= 8
+  const width = (rotated90 ? meta.height : meta.width) ?? null
+  const height = (rotated90 ? meta.width : meta.height) ?? null
+  return { thumbPath, width, height }
 }
 
 async function generateThumbHeic(filePath: string, thumbPath: string): Promise<ThumbResult> {
@@ -192,7 +208,6 @@ async function generateThumbHeic(filePath: string, thumbPath: string): Promise<T
       }),
       thumbPath
     )
-    maybeCleanCache()
     return { thumbPath, width: decoded.width, height: decoded.height }
   } catch (e) {
     console.error('[thumbs:heic]', filePath, e)
@@ -222,15 +237,18 @@ export function getPreviewPath(filePath: string): Promise<string | null> {
 
   const task = (async (): Promise<string | null> => {
     try {
-      const buffer = await readFile(filePath)
-      const decoded = await heicDecode({ buffer })
-      // 全分辨率输出（不降采样），与 JPG 原图浏览一致
-      await sharp(decoded.data, {
-        raw: { width: decoded.width, height: decoded.height, channels: 4 }
-      })
-        .rotate()
-        .jpeg({ quality: 85 })
-        .toFile(cached)
+      await withTimeout(
+        (async () => {
+          const buffer = await readFile(filePath)
+          const decoded = await heicDecode({ buffer })
+          // 全分辨率输出（不降采样），与 JPG 原图浏览一致；原子写入防半截缓存
+          const pipeline = sharp(decoded.data, {
+            raw: { width: decoded.width, height: decoded.height, channels: 4 }
+          }).jpeg({ quality: 85 })
+          await atomicToFile(pipeline, cached)
+        })(),
+        THUMB_TIMEOUT
+      )
       maybeCleanCache()
       return cached
     } catch (e) {

@@ -69,7 +69,7 @@ function Sidebar({
         {folders.map((f) => {
           const scan = scanMap[f.id]
           const scanning = scan != null && (scan.phase === 'walking' || scan.phase === 'processing')
-          // 扫描中且已知总数时显示进度条和百分比；此时不显示"移除"按钮（让位给取消扫描）
+          // 扫描中（含 walking 阶段）隐藏移除按钮并显示取消按钮，避免并发删相册冲突
           const percent =
             scanning && scan.total > 0 ? Math.round((scan.done / scan.total) * 100) : null
           return (
@@ -94,9 +94,9 @@ function Sidebar({
                 )}
               </span>
               <span className="folder-meta">
-                {percent != null ? (
+                {scanning ? (
                   <>
-                    {percent}%
+                    {percent != null ? `${percent}%` : '扫描中'}
                     <button
                       className="btn-icon folder-cancel"
                       title="取消扫描"
@@ -112,7 +112,7 @@ function Sidebar({
                   <span className="folder-count">{f.photoCount} 张</span>
                 )}
               </span>
-              {percent == null && (
+              {!scanning && (
                 <button
                   className="btn-icon folder-remove"
                   title="移除文件夹"

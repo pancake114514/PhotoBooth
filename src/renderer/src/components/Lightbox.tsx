@@ -45,16 +45,16 @@ function Lightbox({
 }: Props): React.JSX.Element {
   const photo = photos[index]
   const [sideOpen, setSideOpen] = useState(initialSideOpen)
-  // 大图缩放：1 = 默认浏览比例（最小值），Ctrl+滚轮 上=放大 / 下=缩小
+  // 大图缩放：1 = 默认浏览比例（最小值），以图片中心为原点并通过 offset 补偿鼠标缩放点，避免跳动
   const [zoom, setZoom] = useState(1)
-  // 缩放中心（以鼠标指针为基准），用百分比表示在舞台内的位置
-  const [zoomOrigin, setZoomOrigin] = useState<{ x: number; y: number }>({ x: 50, y: 50 })
+  const zoomRef = useRef(1)
   const stageRef = useRef<HTMLDivElement>(null)
   const MIN_ZOOM = 1
   const MAX_ZOOM = 8
   const ZOOM_STEP = 1.1
   // 拖动平移偏移量（相对默认位置，像素）
   const [offset, setOffset] = useState({ x: 0, y: 0 })
+  const offsetRef = useRef({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
   const dragStartRef = useRef<{ px: number; py: number; ox: number; oy: number } | null>(null)
 
@@ -63,19 +63,45 @@ function Lightbox({
   // 幻灯片播放
   const [slideshow, setSlideshow] = useState(false)
   const slideshowTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  // 全屏状态
+  // 翻到已加载分页末尾并触发加载更多后，新页到达自动前进到下一张
+  const pendingNextRef = useRef(false)
+  // 全屏状态（与主进程原生全屏状态双向同步，支持 F11 / 系统全屏按钮）
   const [isFullscreen, setIsFullscreen] = useState(false)
   // Toast 提示
   const [toast, setToast] = useState<string | null>(null)
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // 滚轮翻页节流（防止滚轮事件过密）
   const wheelLockRef = useRef(false)
-  // 图片元素引用（用于计算 1:1 模式下图片是否溢出舞台）
+  const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 图片元素引用（用于计算图片缩放/1:1 模式下是否溢出舞台）
   const imgRef = useRef<HTMLImageElement>(null)
   // 图片加载完成标记（触发重新计算溢出状态）
   const [imgReady, setImgReady] = useState(0)
   // 1:1 模式下图片是否溢出舞台（溢出时可拖动平移）
   const [overflow, setOverflow] = useState(false)
+
+  // 同步并订阅窗口原生全屏状态
+  useEffect(() => {
+    let mounted = true
+    void window.api.getFullscreen().then((fs) => {
+      if (mounted) setIsFullscreen(fs)
+    })
+    const off = window.api.onFullscreenChange((fs) => {
+      setIsFullscreen(fs)
+    })
+    return () => {
+      mounted = false
+      off()
+    }
+  }, [])
+
+  // 卸载时清理挂起的定时器
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+      if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current)
+    }
+  }, [])
 
   /** 显示 Toast 提示（2 秒后自动消失） */
   const showToast = useCallback((msg: string): void => {
@@ -91,13 +117,15 @@ function Lightbox({
 
   // 切图重置缩放与平移
   const resetView = useCallback(() => {
+    zoomRef.current = 1
+    offsetRef.current = { x: 0, y: 0 }
     setZoom(1)
-    setZoomOrigin({ x: 50, y: 50 })
     setOffset({ x: 0, y: 0 })
     setDragging(false)
   }, [])
 
   const prev = useCallback(() => {
+    pendingNextRef.current = false
     if (index > 0) {
       resetView()
       onNavigate(index - 1)
@@ -106,15 +134,29 @@ function Lightbox({
 
   const next = useCallback(() => {
     if (index < photos.length - 1) {
+      pendingNextRef.current = false
       resetView()
       onNavigate(index + 1)
-    } else if (onLoadMore) {
-      onLoadMore() // 已到已加载末尾：请求下一页，加载后继续可翻
+    } else if (onLoadMore && photos.length < total) {
+      pendingNextRef.current = true
+      onLoadMore() // 已到已加载末尾：请求下一页，新页返回后自动前进
     }
-  }, [index, photos.length, onNavigate, onLoadMore, resetView])
+  }, [index, photos.length, total, onNavigate, onLoadMore, resetView])
+
+  // 分页加载完成后自动前进到新页第一张
+  useEffect(() => {
+    if (!pendingNextRef.current || index >= photos.length - 1) return
+    pendingNextRef.current = false
+    const raf = requestAnimationFrame(() => {
+      resetView()
+      onNavigate(index + 1)
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [photos.length, index, onNavigate, resetView])
 
   // 跳转到第一张 / 最后一张
   const goFirst = useCallback(() => {
+    pendingNextRef.current = false
     if (index > 0) {
       resetView()
       onNavigate(0)
@@ -122,6 +164,7 @@ function Lightbox({
   }, [index, onNavigate, resetView])
 
   const goLast = useCallback(() => {
+    pendingNextRef.current = false
     const last = photos.length - 1
     if (index < last) {
       resetView()
@@ -141,6 +184,7 @@ function Lightbox({
 
   // ===== 幻灯片播放 =====
   const stopSlideshow = useCallback(() => {
+    pendingNextRef.current = false
     setSlideshow(false)
   }, [])
 
@@ -280,8 +324,12 @@ function Lightbox({
           toggleSide()
           break
         default:
-          // Ctrl+C 复制图片
-          if ((e.ctrlKey || e.metaKey) && e.key === 'c' && !window.getSelection()?.toString()) {
+          // Ctrl+C 复制图片（不区分大小写，兼容大写锁定）
+          if (
+            (e.ctrlKey || e.metaKey) &&
+            e.key.toLowerCase() === 'c' &&
+            !window.getSelection()?.toString()
+          ) {
             // 只在没有选中文本时复制图片
             e.preventDefault()
             void copyImage()
@@ -307,23 +355,77 @@ function Lightbox({
     toggleSide
   ])
 
-  // ===== 滚轮缩放 / 翻页（尊重设置中的 wheelMode） =====
+  // 拖拽平移：zoom>1 或 1:1 模式下图片溢出舞台时启用
+  /** 统一计算平移约束（基于固定中心原点 50% 50% 及舞台内边距），fit/1:1 模式一致且无跳变 */
+  const clampOffset = useCallback(
+    (tx: number, ty: number, targetZoom: number = zoom): { x: number; y: number } => {
+      const stage = stageRef.current
+      const img = imgRef.current
+      if (!stage || !img) return { x: tx, y: ty }
+      const rect = stage.getBoundingClientRect()
+      const sw = rect.width
+      const sh = rect.height
+      if (sw === 0 || sh === 0) return { x: 0, y: 0 }
+
+      const iw = img.offsetWidth * targetZoom
+      const ih = img.offsetHeight * targetZoom
+      const cs = getComputedStyle(stage)
+      const padL = parseFloat(cs.paddingLeft) || 0
+      const padR = parseFloat(cs.paddingRight) || 0
+      const padT = parseFloat(cs.paddingTop) || 0
+      const padB = parseFloat(cs.paddingBottom) || 0
+      const leftSpace = padL + (sw - padL - padR) / 2
+      const rightSpace = sw - leftSpace
+      const topSpace = padT + (sh - padT - padB) / 2
+      const bottomSpace = sh - topSpace
+
+      const clampedX =
+        iw <= sw ? 0 : Math.max(rightSpace - iw / 2, Math.min(iw / 2 - leftSpace, tx))
+      const clampedY =
+        ih <= sh ? 0 : Math.max(bottomSpace - ih / 2, Math.min(ih / 2 - topSpace, ty))
+      return { x: clampedX, y: clampedY }
+    },
+    [zoom]
+  )
+
+  // ===== 滚轮缩放 / 翻页（仅绑定在舞台元素，避免拦截右侧 EXIF 信息栏滚动） =====
   useEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
     const onWheel = (e: WheelEvent): void => {
-      // 滚轮缩放模式，或翻页模式下按住 Ctrl：以鼠标为中心缩放
+      if (e.deltaY === 0) return
+      // 滚轮缩放模式，或翻页模式下按住 Ctrl：以鼠标指针为中心无跳变缩放
       if (wheelMode === 'zoom' || e.ctrlKey) {
         e.preventDefault()
-        const stage = stageRef.current
-        if (stage) {
-          const rect = stage.getBoundingClientRect()
-          const x = rect.width ? ((e.clientX - rect.left) / rect.width) * 100 : 50
-          const y = rect.height ? ((e.clientY - rect.top) / rect.height) * 100 : 50
-          setZoomOrigin({ x, y })
-        }
-        setZoom((z) => {
-          const nz = e.deltaY < 0 ? z * ZOOM_STEP : z / ZOOM_STEP
-          return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nz))
-        })
+        const prevZoom = zoomRef.current
+        const nextZoom = Math.min(
+          MAX_ZOOM,
+          Math.max(MIN_ZOOM, e.deltaY < 0 ? prevZoom * ZOOM_STEP : prevZoom / ZOOM_STEP)
+        )
+        if (nextZoom === prevZoom) return
+
+        const rect = stage.getBoundingClientRect()
+        const cs = getComputedStyle(stage)
+        const padL = parseFloat(cs.paddingLeft) || 0
+        const padR = parseFloat(cs.paddingRight) || 0
+        const padT = parseFloat(cs.paddingTop) || 0
+        const padB = parseFloat(cs.paddingBottom) || 0
+        const centerX = rect.left + padL + (rect.width - padL - padR) / 2
+        const centerY = rect.top + padT + (rect.height - padT - padB) / 2
+        const cx = e.clientX - centerX
+        const cy = e.clientY - centerY
+
+        const ratio = nextZoom / prevZoom
+        const cur = offsetRef.current
+        const nextOffset = clampOffset(
+          cx - (cx - cur.x) * ratio,
+          cy - (cy - cur.y) * ratio,
+          nextZoom
+        )
+        zoomRef.current = nextZoom
+        offsetRef.current = nextOffset
+        setZoom(nextZoom)
+        setOffset(nextOffset)
         return
       }
 
@@ -331,8 +433,10 @@ function Lightbox({
       if (wheelLockRef.current) return
       e.preventDefault()
       wheelLockRef.current = true
-      setTimeout(() => {
+      if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current)
+      wheelTimerRef.current = setTimeout(() => {
         wheelLockRef.current = false
+        wheelTimerRef.current = null
       }, 350)
       if (e.deltaY > 0) {
         next()
@@ -340,9 +444,9 @@ function Lightbox({
         prev()
       }
     }
-    window.addEventListener('wheel', onWheel, { passive: false })
-    return () => window.removeEventListener('wheel', onWheel)
-  }, [next, prev, wheelMode])
+    stage.addEventListener('wheel', onWheel, { passive: false })
+    return () => stage.removeEventListener('wheel', onWheel)
+  }, [next, prev, wheelMode, clampOffset])
 
   // 1:1 模式下检测图片是否溢出舞台（溢出时可拖动平移）
   useLayoutEffect(() => {
@@ -363,52 +467,18 @@ function Lightbox({
     return () => cancelAnimationFrame(raf)
   }, [fitMode, index, imgReady])
 
-  // 拖拽平移：zoom>1 或 1:1 模式下图片溢出舞台时启用
-  /** 约束平移量，使图片边缘不越过舞台/右栏边界（内侧） */
-  const clampOffset = useCallback(
-    (tx: number, ty: number): { x: number; y: number } => {
-      const stage = stageRef.current
-      if (!stage) return { x: tx, y: ty }
-      const { width: sw, height: sh } = stage.getBoundingClientRect()
-
-      if (fitMode === 'actual') {
-        // 1:1 模式：图片按原始像素渲染，溢出部分可拖动
-        const img = imgRef.current
-        const iw = (img?.offsetWidth ?? 0) * zoom
-        const ih = (img?.offsetHeight ?? 0) * zoom
-        const overflowX = Math.max(0, (iw - sw) / 2)
-        const overflowY = Math.max(0, (ih - sh) / 2)
-        if (overflowX === 0 && overflowY === 0) return { x: 0, y: 0 }
-        return {
-          x: Math.max(-overflowX, Math.min(overflowX, tx)),
-          y: Math.max(-overflowY, Math.min(overflowY, ty))
-        }
-      }
-
-      // 适应窗口模式：仅在 zoom>1 时允许平移
-      if (zoom <= 1 || sw === 0 || sh === 0) return { x: 0, y: 0 }
-      const originX = zoomOrigin.x / 100
-      const originY = zoomOrigin.y / 100
-      const left = (zoom - 1) * originX * sw
-      const right = (zoom - 1) * (1 - originX) * sw
-      const top = (zoom - 1) * originY * sh
-      const bottom = (zoom - 1) * (1 - originY) * sh
-      return {
-        x: Math.max(-left, Math.min(right, tx)),
-        y: Math.max(-top, Math.min(bottom, ty))
-      }
-    },
-    [zoom, zoomOrigin, fitMode]
-  )
-
-  // 缩放或缩放中心变化时，把当前平移约束回合法范围（放大保持、退到1倍归零）
+  // 适应模式/图片就绪变化时把当前平移约束回合法范围（退到 1 倍自动归零）
   // 用 rAF 延迟 setState，避免在 effect 中同步调用引起级联渲染
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
-      setOffset((cur) => clampOffset(cur.x, cur.y))
+      setOffset((cur) => {
+        const nextOffset = clampOffset(cur.x, cur.y)
+        offsetRef.current = nextOffset
+        return nextOffset
+      })
     })
     return () => cancelAnimationFrame(raf)
-  }, [zoom, zoomOrigin, clampOffset])
+  }, [zoom, fitMode, imgReady, clampOffset])
 
   if (!photo) return <></>
 
@@ -416,13 +486,19 @@ function Lightbox({
   const onMouseDown = (e: React.MouseEvent): void => {
     if (!isPanning || e.button !== 0) return
     e.preventDefault()
-    dragStartRef.current = { px: e.clientX, py: e.clientY, ox: offset.x, oy: offset.y }
+    dragStartRef.current = {
+      px: e.clientX,
+      py: e.clientY,
+      ox: offsetRef.current.x,
+      oy: offsetRef.current.y
+    }
     setDragging(true)
   }
   const onMouseMove = (e: React.MouseEvent): void => {
     const d = dragStartRef.current
     if (!d) return
     const v = clampOffset(d.ox + (e.clientX - d.px), d.oy + (e.clientY - d.py))
+    offsetRef.current = v
     setOffset(v)
   }
   const onMouseUp = (): void => {
@@ -436,20 +512,20 @@ function Lightbox({
     void toggleFullscreen()
   }
 
-  // 适应模式下的图片样式
+  // 适应模式下的图片样式：1:1 模式使用自然像素尺寸（width/height: auto），避免 EXIF 竖拍图被数据库旧宽高拉扁
   const imgStyle: React.CSSProperties =
     fitMode === 'actual'
       ? {
           maxWidth: 'none',
           maxHeight: 'none',
-          width: photo.width != null ? `${photo.width}px` : 'auto',
-          height: photo.height != null ? `${photo.height}px` : 'auto',
+          width: 'auto',
+          height: 'auto',
           transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
-          transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`
+          transformOrigin: '50% 50%'
         }
       : {
           transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
-          transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`
+          transformOrigin: '50% 50%'
         }
 
   return (
@@ -591,7 +667,7 @@ function Lightbox({
       <LightboxSidePanel
         photo={photo}
         index={index}
-        total={photos.length}
+        total={total}
         zoom={zoom}
         fitMode={fitMode}
         sideOpen={sideOpen}

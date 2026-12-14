@@ -1,24 +1,11 @@
 import { basename, extname, join } from 'path'
 import { readdir, stat } from 'fs/promises'
 import { BrowserWindow } from 'electron'
+import { IMAGE_EXTS } from './constants'
 import { parseExif } from './exif'
 import { generateThumb, getThumbsDir, removeCacheFiles } from './thumbs'
-import { getExistingRecords, scanBegin, scanEnd, scanMark, upsertPhoto } from './db'
+import { getExistingRecords, scanAbort, scanBegin, scanEnd, scanMark, upsertPhoto } from './db'
 import type { ScanProgress } from '../shared/types'
-
-export const IMAGE_EXTS = new Set([
-  '.jpg',
-  '.jpeg',
-  '.png',
-  '.webp',
-  '.gif',
-  '.avif',
-  '.heic',
-  '.heif',
-  '.bmp',
-  '.tif',
-  '.tiff'
-])
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '$RECYCLE.BIN'])
 
@@ -34,8 +21,8 @@ function sendProgress(p: ScanProgress): void {
 
 /** 递归遍历目录，收集所有图像文件路径。最大深度 30 防止极端嵌套。 */
 const MAX_DEPTH = 30
-async function walk(dir: string, out: string[], depth = 0): Promise<void> {
-  if (depth >= MAX_DEPTH) return
+async function walk(dir: string, out: string[], folderId: number, depth = 0): Promise<void> {
+  if (depth >= MAX_DEPTH || cancelFlags.get(folderId)) return
   let entries
   try {
     entries = await readdir(dir, { withFileTypes: true })
@@ -43,10 +30,11 @@ async function walk(dir: string, out: string[], depth = 0): Promise<void> {
     return // 无权限等目录错误：跳过
   }
   for (const e of entries) {
+    if (cancelFlags.get(folderId)) return
     const full = join(dir, e.name)
     if (e.isDirectory()) {
       if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue
-      await walk(full, out, depth + 1)
+      await walk(full, out, folderId, depth + 1)
     } else if (e.isFile() && isImage(e.name)) {
       out.push(full)
     }
@@ -70,22 +58,44 @@ async function mapLimit<T>(
 }
 
 const scanningFolders = new Set<number>()
+const scanPromises = new Map<number, Promise<void>>()
 const cancelFlags = new Map<number, boolean>()
 
 /** 取消正在进行的扫描（安全：未在扫描则无效果） */
 export function cancelScan(folderId: number): void {
-  cancelFlags.set(folderId, true)
+  if (scanningFolders.has(folderId)) {
+    cancelFlags.set(folderId, true)
+  }
 }
 
-export async function scanFolder(folderId: number, dir: string): Promise<void> {
-  if (scanningFolders.has(folderId)) return // 防止重复扫描同一文件夹
+/** 取消正在进行的扫描并等待其安全退出（移除相册前调用，避免外键冲突） */
+export async function cancelScanAndWait(folderId: number): Promise<void> {
+  const running = scanPromises.get(folderId)
+  if (!running) return
+  cancelFlags.set(folderId, true)
+  await running
+}
+
+export function scanFolder(folderId: number, dir: string): Promise<void> {
+  const running = scanPromises.get(folderId)
+  if (running) return running // 防止重复扫描同一文件夹
   scanningFolders.add(folderId)
   cancelFlags.delete(folderId)
+  const task = runScan(folderId, dir).finally(() => {
+    scanningFolders.delete(folderId)
+    scanPromises.delete(folderId)
+    cancelFlags.delete(folderId)
+  })
+  scanPromises.set(folderId, task)
+  return task
+}
+
+async function runScan(folderId: number, dir: string): Promise<void> {
   let done = 0
   try {
     sendProgress({ folderId, phase: 'walking', done: 0, total: 0 })
     const files: string[] = []
-    await walk(dir, files)
+    await walk(dir, files, folderId)
     const total = files.length
 
     // 遍历阶段被取消
@@ -105,6 +115,7 @@ export async function scanFolder(folderId: number, dir: string): Promise<void> {
       if (cancelFlags.get(folderId)) return // 取消后快速跳过剩余文件
       try {
         const st = await stat(filePath)
+        if (cancelFlags.get(folderId)) return
         const mtime = Math.floor(st.mtimeMs)
         const prev = existing.get(filePath)
         // 增量跳过：文件未变化 且 缩略图缓存仍存在（缓存被清理后重新生成）
@@ -117,12 +128,15 @@ export async function scanFolder(folderId: number, dir: string): Promise<void> {
             thumbExists = false
           }
         }
+        if (cancelFlags.get(folderId)) return
         if (prev && prev.mtime === mtime && prev.size === st.size && thumbExists) {
           skipped++
           scanMark(folderId, filePath) // 保持记录存在，不重新解析
         } else {
           const exif = await parseExif(filePath)
+          if (cancelFlags.get(folderId)) return
           const { thumbPath, width, height } = await generateThumb(filePath)
+          if (cancelFlags.get(folderId)) return
           upsertPhoto({
             folderId,
             path: filePath,
@@ -160,7 +174,8 @@ export async function scanFolder(folderId: number, dir: string): Promise<void> {
     const cancelled = cancelFlags.get(folderId)
 
     if (cancelled) {
-      // 取消时仍提交已扫描的文件（scanMark 已标记），不清理未出现的文件
+      // 取消时保留已扫描的文件，仅清理临时标记表，不删除未遍历到的旧记录
+      scanAbort(folderId)
       sendProgress({ folderId, phase: 'done', done, total, message: '扫描已取消' })
     } else {
       const removed = scanEnd(folderId)
@@ -175,9 +190,7 @@ export async function scanFolder(folderId: number, dir: string): Promise<void> {
       })
     }
   } catch (e) {
+    scanAbort(folderId)
     sendProgress({ folderId, phase: 'error', done, total: done, message: String(e) })
-  } finally {
-    scanningFolders.delete(folderId)
-    cancelFlags.delete(folderId)
   }
 }

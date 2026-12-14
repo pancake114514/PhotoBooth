@@ -2,9 +2,9 @@ import { app, net, protocol } from 'electron'
 import { basename, extname, isAbsolute, join } from 'path'
 import { pathToFileURL } from 'url'
 import { existsSync } from 'fs'
-import { findPathByThumbPath } from './db'
+import { findPathByThumbPath, hasPhotoPath } from './db'
 import { generateThumb, getPreviewPath } from './thumbs'
-import { IMAGE_EXTS } from './scanner'
+import { IMAGE_EXTS } from './constants'
 
 /** 必须在 app ready 之前调用 */
 export function registerSchemes(): void {
@@ -22,6 +22,9 @@ export function registerProtocols(): void {
   // 缓存缺失（被清理/删除）时按需重新生成，避免前端裂图
   protocol.handle('thumbs', async (req) => {
     const name = basename(new URL(req.url).pathname) // basename 消毒，防目录穿越
+    if (!/^[0-9a-f]{40}\.jpg$/i.test(name)) {
+      return new Response('Not found', { status: 404 })
+    }
     const file = join(thumbsDir, name)
     if (!existsSync(file)) {
       const orig = findPathByThumbPath(name)
@@ -37,14 +40,17 @@ export function registerProtocols(): void {
   // photo://local/?p=<encodeURIComponent(绝对路径)> —— 原图（含浏览器可解码的 HEIC）
   protocol.handle('photo', async (req) => {
     const p = new URL(req.url).searchParams.get('p') ?? ''
-    if (!isAbsolute(p) || !existsSync(p)) {
+    if (!isAbsolute(p)) {
       return new Response('Not found', { status: 404 })
     }
     // Chromium 的 <img> 无法解码 HEIC/HEIF，先转成 JPEG 预览；其余格式直接加载原图
     const ext = extname(p).toLowerCase()
-    // 安全：仅允许受支持的图像格式通过 photo:// 访问，防止读取任意文件
-    if (!IMAGE_EXTS.has(ext)) {
+    // 安全：仅允许数据库已索引的受支持图像通过 photo:// 访问，防止读取任意本地文件
+    if (!IMAGE_EXTS.has(ext) || !hasPhotoPath(p)) {
       return new Response('Forbidden', { status: 403 })
+    }
+    if (!existsSync(p)) {
+      return new Response('Not found', { status: 404 })
     }
     if (ext === '.heic' || ext === '.heif') {
       const preview = await getPreviewPath(p)

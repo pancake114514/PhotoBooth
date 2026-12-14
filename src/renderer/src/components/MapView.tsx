@@ -105,9 +105,13 @@ function ClusterLayer({
       const pos = toMapCoords(p, basemap.gcj02)
       coords.push(pos)
       const iconUrl = p.thumbPath ? window.api.thumbUrl(p.thumbPath) : window.api.photoUrl(p.path)
+      // 用真实 DOM 节点构建标记，避免路径含单引号/特殊字符导致 CSS url() 断裂或 HTML 注入
+      const markerEl = document.createElement('div')
+      markerEl.className = 'photo-marker'
+      markerEl.style.backgroundImage = `url("${iconUrl.replace(/(["\\])/g, '\\$1')}")`
       const icon = L.divIcon({
         className: '',
-        html: `<div class="photo-marker" style="background-image:url('${iconUrl}')"></div>`,
+        html: markerEl,
         iconSize: [44, 44],
         iconAnchor: [22, 22]
       })

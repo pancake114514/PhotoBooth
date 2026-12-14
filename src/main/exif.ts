@@ -56,14 +56,14 @@ function toInt(v: unknown): number | null {
 /** 秒 → "1/125s" / "2s" */
 function formatExposure(v: unknown): string | null {
   const n = toNumber(v)
-  if (n == null) return null
+  if (n == null || n <= 0) return null
   if (n < 1) return `1/${Math.round(1 / n)}s`
   return `${n}s`
 }
 
 function toDate(v: unknown): number | null {
   if (v == null) return null
-  if (v instanceof Date) return v.getTime()
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.getTime()
   // exifr 的 ExifDateTime
   if (typeof v === 'object' && typeof (v as { toDate?: unknown }).toDate === 'function') {
     const d = (v as { toDate: () => Date }).toDate()
@@ -118,9 +118,15 @@ async function parseExifInternal(filePath: string): Promise<ParsedExif> {
       ]
     })
     if (!out) return { ...EMPTY }
-    const gpsLat = dmsToDecimal(out.GPSLatitude, out.GPSLatitudeRef)
-    const gpsLng = dmsToDecimal(out.GPSLongitude, out.GPSLongitudeRef)
+    const rawLat = dmsToDecimal(out.GPSLatitude, out.GPSLatitudeRef)
+    const rawLng = dmsToDecimal(out.GPSLongitude, out.GPSLongitudeRef)
+    const validGps =
+      rawLat !== null && rawLng !== null && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180
     const alt = toNumber(out.GPSAltitude)
+    const belowSeaLevel =
+      out.GPSAltitudeRef === 1 ||
+      out.GPSAltitudeRef === '1' ||
+      (out.GPSAltitudeRef instanceof Uint8Array && out.GPSAltitudeRef[0] === 1)
     return {
       takenAt: toDate(out.DateTimeOriginal),
       make: typeof out.Make === 'string' ? out.Make : null,
@@ -130,9 +136,9 @@ async function parseExifInternal(filePath: string): Promise<ParsedExif> {
       iso: toInt(out.ISO),
       exposure: formatExposure(out.ExposureTime),
       focalLength: toInt(out.FocalLength),
-      gpsLat: gpsLat === null && gpsLng === null ? null : gpsLat,
-      gpsLng: gpsLat === null && gpsLng === null ? null : gpsLng,
-      gpsAlt: alt === null ? null : out.GPSAltitudeRef === 1 ? -alt : alt
+      gpsLat: validGps ? rawLat : null,
+      gpsLng: validGps ? rawLng : null,
+      gpsAlt: alt === null ? null : belowSeaLevel ? -alt : alt
     }
   } catch {
     return { ...EMPTY }

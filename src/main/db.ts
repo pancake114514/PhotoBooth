@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3'
+import { isAbsolute, relative, resolve } from 'path'
 import type {
   Folder,
   GpsPhotoList,
@@ -92,6 +93,43 @@ export function getFolder(id: number): Folder | null {
   return asFolder(db.prepare(`${FOLDER_SQL} WHERE f.id = ?`).get(id))
 }
 
+export function hasFolderPath(path: string): boolean {
+  return db.prepare('SELECT 1 FROM folders WHERE path = ? LIMIT 1').get(path) != null
+}
+
+export function hasPhotoPath(path: string): boolean {
+  return db.prepare('SELECT 1 FROM photos WHERE path = ? LIMIT 1').get(path) != null
+}
+
+function normForCompare(p: string): string {
+  const abs = resolve(p)
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
+/** 判断 child 是否严格位于 parent 目录之下 */
+function isStrictSubPath(child: string, parent: string): boolean {
+  const rel = relative(normForCompare(parent), normForCompare(child))
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+/**
+ * 检查待添加目录是否与已有相册存在父子嵌套冲突（避免 photos.path UNIQUE 互相抢占归属）。
+ * 若路径与已有相册完全一致则不视为冲突（由 addFolder 复用原相册）。
+ */
+export function findNestedFolderConflict(
+  dirPath: string
+): { kind: 'ancestor' | 'descendant'; folder: Folder } | null {
+  for (const folder of listFolders()) {
+    if (isStrictSubPath(dirPath, folder.path)) {
+      return { kind: 'ancestor', folder }
+    }
+    if (isStrictSubPath(folder.path, dirPath)) {
+      return { kind: 'descendant', folder }
+    }
+  }
+  return null
+}
+
 export function addFolder(path: string, name: string): Folder {
   db.prepare('INSERT OR IGNORE INTO folders (path, name, added_at) VALUES (?, ?, ?)').run(
     path,
@@ -103,12 +141,15 @@ export function addFolder(path: string, name: string): Folder {
 }
 
 export function removeFolder(id: number): string[] {
-  // 先取出该文件夹全部照片路径（删除记录后用于清理对应缓存文件）
-  const rows = db.prepare('SELECT path FROM photos WHERE folder_id = ?').all(id) as Array<{
-    path: string
-  }>
-  db.prepare('DELETE FROM folders WHERE id = ?').run(id)
-  return rows.map((r) => r.path)
+  const tx = db.transaction((folderId: number): string[] => {
+    // 先取出该文件夹全部照片路径（删除记录后用于清理对应缓存文件）
+    const rows = db.prepare('SELECT path FROM photos WHERE folder_id = ?').all(folderId) as Array<{
+      path: string
+    }>
+    db.prepare('DELETE FROM folders WHERE id = ?').run(folderId)
+    return rows.map((r) => r.path)
+  })
+  return tx(id)
 }
 
 // ---------- photos ----------
@@ -171,19 +212,25 @@ export function listPhotos(
   limit: number,
   opts: PhotoListOptions = {}
 ): PhotoPage {
+  const safeOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0
+  const safeLimit = Number.isFinite(limit) ? Math.min(1000, Math.max(1, Math.floor(limit))) : 120
   const { whereSql, params } = buildFilterWhere(folderId, opts)
   const orderMap: Record<SortBy, string> = {
     taken_desc: 'taken_at DESC, id DESC',
     taken_asc: 'taken_at ASC, id ASC',
     filename: 'filename COLLATE NOCASE ASC, id ASC'
   }
-  const orderBy = orderMap[opts.sortBy ?? 'taken_desc']
+  const sortKey =
+    opts.sortBy && Object.prototype.hasOwnProperty.call(orderMap, opts.sortBy)
+      ? opts.sortBy
+      : 'taken_desc'
+  const orderBy = orderMap[sortKey]
   const photos = asPhotos(
     db
       .prepare(
         `SELECT ${PHOTO_COLUMNS} FROM photos WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`
       )
-      .all(...params, limit, offset)
+      .all(...params, safeLimit, safeOffset)
   )
   const { total } = db
     .prepare(`SELECT COUNT(*) AS total FROM photos WHERE ${whereSql}`)
@@ -310,18 +357,31 @@ export function scanMark(folderId: number, path: string): void {
 
 /** 结束扫描：删除该文件夹下本次未出现的记录（文件已被删除/移动），返回被删除的照片路径 */
 export function scanEnd(folderId: number): string[] {
-  const rows = db
-    .prepare(
-      `SELECT path FROM photos
-       WHERE folder_id = ? AND path NOT IN (SELECT path FROM tmp_scan WHERE folder_id = ?)`
-    )
-    .all(folderId, folderId) as Array<{ path: string }>
-  const removed = rows.map((r) => r.path)
-  if (removed.length > 0) {
-    db.prepare(
-      `DELETE FROM photos
-       WHERE folder_id = ? AND path NOT IN (SELECT path FROM tmp_scan WHERE folder_id = ?)`
-    ).run(folderId, folderId)
+  const tx = db.transaction((id: number): string[] => {
+    const rows = db
+      .prepare(
+        `SELECT path FROM photos
+         WHERE folder_id = ? AND path NOT IN (SELECT path FROM tmp_scan WHERE folder_id = ?)`
+      )
+      .all(id, id) as Array<{ path: string }>
+    const removed = rows.map((r) => r.path)
+    if (removed.length > 0) {
+      db.prepare(
+        `DELETE FROM photos
+         WHERE folder_id = ? AND path NOT IN (SELECT path FROM tmp_scan WHERE folder_id = ?)`
+      ).run(id, id)
+    }
+    db.prepare('DELETE FROM tmp_scan WHERE folder_id = ?').run(id)
+    return removed
+  })
+  return tx(folderId)
+}
+
+/** 扫描取消或异常退出时清理临时表残留 */
+export function scanAbort(folderId: number): void {
+  try {
+    db.prepare('DELETE FROM tmp_scan WHERE folder_id = ?').run(folderId)
+  } catch {
+    // tmp_scan 尚未创建时忽略
   }
-  return removed
 }

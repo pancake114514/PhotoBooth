@@ -1,25 +1,73 @@
-import { basename, extname } from 'path'
+import { basename, extname, resolve } from 'path'
+import { fileURLToPath } from 'url'
 import { BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron'
 import type { NativeImage } from 'electron'
+import { is } from '@electron-toolkit/utils'
 import * as db from './db'
-import { scanFolder, cancelScan } from './scanner'
+import { IMAGE_EXTS } from './constants'
+import { scanFolder, cancelScan, cancelScanAndWait } from './scanner'
 import { removeCacheFiles } from './thumbs'
-import { IMAGE_EXTS } from './scanner'
 import { getSettings, updateSettings } from './settings'
-import { LAYOUT, type AppSettings, type PhotoListOptions } from '../shared/types'
+import { LAYOUT, type AppSettings, type PhotoListOptions, type SortBy } from '../shared/types'
 
-/** 校验 IPC 发送方来源，防止非应用页面的调用 */
+const RENDERER_INDEX_PATH = resolve(__dirname, '../renderer/index.html')
+const VALID_SORT_BY = new Set<SortBy>(['taken_desc', 'taken_asc', 'filename'])
+
+function normalizeFsPath(p: string): string {
+  const abs = resolve(p)
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
+/** 校验 IPC 发送方来源，防止非应用页面或空 frame 的调用 */
 function assertSender(e: Electron.IpcMainInvokeEvent): void {
   const url = e.senderFrame?.url
-  if (!url) return
+  if (!url) {
+    throw new Error('Unauthorized IPC sender')
+  }
   try {
     const u = new URL(url)
-    // 允许 file:// （生产）和 localhost （开发服务器）
-    if (u.protocol === 'file:' || u.hostname === 'localhost' || u.hostname === '127.0.0.1') return
+    if (is.dev) {
+      const devUrl = process.env['ELECTRON_RENDERER_URL']
+      if (devUrl && u.origin === new URL(devUrl).origin) return
+    }
+    if (u.protocol === 'file:') {
+      const filePath = normalizeFsPath(fileURLToPath(u))
+      if (filePath === normalizeFsPath(RENDERER_INDEX_PATH)) return
+    }
   } catch {
     // 非法 URL：阻止
   }
   throw new Error('Unauthorized IPC sender')
+}
+
+function isPositiveInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0
+}
+
+function sanitizePhotoListOptions(raw: unknown): PhotoListOptions {
+  if (!raw || typeof raw !== 'object') return {}
+  const r = raw as Record<string, unknown>
+  const out: PhotoListOptions = {}
+  if (r.favoriteOnly === true) out.favoriteOnly = true
+  if (typeof r.exactRating === 'number' && Number.isInteger(r.exactRating)) {
+    const v = Math.min(5, Math.max(0, r.exactRating))
+    if (v > 0) out.exactRating = v
+  } else if (typeof r.minRating === 'number' && Number.isInteger(r.minRating)) {
+    out.minRating = Math.min(5, Math.max(1, r.minRating))
+  }
+  if (typeof r.sortBy === 'string' && VALID_SORT_BY.has(r.sortBy as SortBy)) {
+    out.sortBy = r.sortBy as SortBy
+  }
+  if (typeof r.search === 'string' && r.search.trim()) {
+    out.search = r.search.slice(0, 200)
+  }
+  return out
+}
+
+function isAllowedPhotoPath(path: unknown): path is string {
+  if (typeof path !== 'string' || !path) return false
+  const ext = extname(path).toLowerCase()
+  return IMAGE_EXTS.has(ext) && db.hasPhotoPath(path)
 }
 
 /** 安全包装：校验发送方后执行 handler */
@@ -68,14 +116,30 @@ export function registerIpc(): void {
     })
     if (res.canceled || res.filePaths.length === 0) return null
     const dir = res.filePaths[0]
+    const conflict = db.findNestedFolderConflict(dir)
+    if (conflict) {
+      const detail =
+        conflict.kind === 'ancestor'
+          ? `所选文件夹已被已添加的相册「${conflict.folder.name}」包含，为避免重复索引与移除冲突，请直接使用上级相册。`
+          : `所选文件夹包含已添加的子相册「${conflict.folder.name}」，请先移除子相册后再添加上级目录。`
+      await dialog.showMessageBox(win, {
+        type: 'info',
+        title: '无法添加嵌套文件夹',
+        message: '该文件夹与已有相册存在嵌套关系',
+        detail,
+        buttons: ['知道了']
+      })
+      return null
+    }
     const folder = db.addFolder(dir, basename(dir))
     void scanFolder(folder.id, folder.path) // 添加后自动开始扫描
     return folder
   })
 
-  safeHandle('folders:remove', async (_e, id: number) => {
+  safeHandle('folders:remove', async (_e, id: number): Promise<boolean> => {
+    if (!isPositiveInt(id)) return false
     const folder = db.getFolder(id)
-    if (!folder) return
+    if (!folder) return false
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
     const res = await dialog.showMessageBox(win, {
       type: 'warning',
@@ -86,21 +150,28 @@ export function registerIpc(): void {
       defaultId: 1,
       cancelId: 1
     })
-    if (res.response !== 0) return
+    if (res.response !== 0) return false
+    // 先终止并等待正在进行的扫描退出，避免删除后后台扫描继续写入触发外键约束错误
+    await cancelScanAndWait(id)
     const removed = db.removeFolder(id)
     if (removed.length > 0) removeCacheFiles(removed)
+    return true
   })
 
   safeHandle('folders:rescan', (_e, id: number) => {
+    if (!isPositiveInt(id)) return
     const folder = db.getFolder(id)
     if (folder) void scanFolder(folder.id, folder.path)
   })
 
   safeHandle('folders:cancelScan', (_e, id: number) => {
+    if (!isPositiveInt(id)) return
     cancelScan(id)
   })
 
   safeHandle('folders:context-menu', (e, path: string, x: number, y: number) => {
+    if (typeof path !== 'string' || !db.hasFolderPath(path)) return
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return
     const menu = Menu.buildFromTemplate([
       {
         label: '在资源管理器中打开',
@@ -120,23 +191,30 @@ export function registerIpc(): void {
 
   safeHandle(
     'photos:list',
-    (_e, folderId: number, offset: number, limit: number, opts: PhotoListOptions = {}) =>
-      db.listPhotos(folderId, offset, limit, opts)
+    (_e, folderId: number, offset: number, limit: number, opts: PhotoListOptions = {}) => {
+      if (!isPositiveInt(folderId)) return { photos: [], total: 0 }
+      return db.listPhotos(folderId, offset, limit, sanitizePhotoListOptions(opts))
+    }
   )
 
-  safeHandle('photos:gpsList', (_e, folderId: number, opts: PhotoListOptions = {}) =>
-    db.listGpsPhotos(folderId, opts)
-  )
+  safeHandle('photos:gpsList', (_e, folderId: number, opts: PhotoListOptions = {}) => {
+    if (!isPositiveInt(folderId)) return { photos: [], total: 0 }
+    return db.listGpsPhotos(folderId, sanitizePhotoListOptions(opts))
+  })
 
   safeHandle('photos:setRating', (_e, id: number, rating: number) => {
+    if (!isPositiveInt(id) || typeof rating !== 'number' || !Number.isFinite(rating)) return
     db.updateRating(id, rating)
   })
 
   safeHandle('photos:setFavorite', (_e, id: number, favorite: boolean) => {
+    if (!isPositiveInt(id) || typeof favorite !== 'boolean') return
     db.updateFavorite(id, favorite)
   })
 
   safeHandle('photos:context-menu', (e, path: string, x: number, y: number) => {
+    if (!isAllowedPhotoPath(path)) return
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return
     const menu = Menu.buildFromTemplate([
       {
         label: '在资源管理器中打开',
@@ -183,6 +261,7 @@ export function registerIpc(): void {
 
   // 复制图片到系统剪贴板（应用 EXIF 方向）；失败不抛错，返回 ok=false 由渲染层提示
   safeHandle('clipboard:copyImage', async (_e, path: string) => {
+    if (!isAllowedPhotoPath(path)) return { ok: false }
     try {
       const img = await createOrientedImage(path)
       if (!img) {
@@ -196,6 +275,12 @@ export function registerIpc(): void {
     }
   })
 
+  // 查询窗口当前是否全屏
+  safeHandle('window:getFullscreen', (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    return win ? win.isFullScreen() : false
+  })
+
   // 切换窗口全屏
   safeHandle('window:toggleFullscreen', async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender)
@@ -205,14 +290,14 @@ export function registerIpc(): void {
     return newState
   })
 
-  // 按当前侧边栏宽度调整窗口最小宽度：窗口可以缩到刚好放下工具栏控件行
+  // 按当前侧边栏宽度调整窗口最小宽度：支持侧边栏折叠到 40px 时释放窗口最小宽度
   safeHandle('window:setMinWidth', (e, width: number) => {
     const win = BrowserWindow.fromWebContents(e.sender)
     if (!win || !Number.isFinite(width)) return
     const rest = LAYOUT.separator + LAYOUT.mainMin + LAYOUT.frame
     const clamped = Math.min(
       LAYOUT.sidebarMax + rest,
-      Math.max(LAYOUT.sidebarMin + rest, Math.round(width))
+      Math.max(LAYOUT.sidebarCollapsed + rest, Math.round(width))
     )
     win.setMinimumSize(clamped, LAYOUT.minHeight)
   })

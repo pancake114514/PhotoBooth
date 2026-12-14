@@ -48,13 +48,26 @@ function parseProxyForPac(
   if (!pacType) {
     return { error: '仅支持 http / https / socks5 / socks4 协议' }
   }
+  if (u.username || u.password) {
+    return { error: '暂不支持带用户名或密码认证的代理地址' }
+  }
   const host = u.hostname
   // 严格校验主机名，防止非法字符注入 PAC 脚本
   if (!host || !/^[a-zA-Z0-9._:[\]-]+$/.test(host)) {
     return { error: '代理主机名格式无效' }
   }
-  const port = Number(u.port)
-  if (!u.port || !Number.isInteger(port) || port < 1 || port > 65535) {
+  // WHATWG URL 会将 http:80 / https:443 默认端口规范化为空串，需从原始 authority 补回
+  let portStr = u.port
+  if (!portStr) {
+    const authority = withScheme.slice(u.protocol.length + 2).split(/[/?#]/)[0]
+    if (u.protocol === 'http:' && /:80$/.test(authority)) {
+      portStr = '80'
+    } else if (u.protocol === 'https:' && /:443$/.test(authority)) {
+      portStr = '443'
+    }
+  }
+  const port = Number(portStr)
+  if (!portStr || !Number.isInteger(port) || port < 1 || port > 65535) {
     return { error: '请填写有效端口（1–65535），例如 :7890' }
   }
   return {
@@ -114,24 +127,29 @@ function saveSettingsFile(s: AppSettings): void {
 
 /** 应用 OSM 代理设置到默认会话 */
 async function applyOsmProxy(s: AppSettings): Promise<string | undefined> {
-  if (s.osmProxyMode === 'custom') {
-    if (!s.osmProxyUrl) {
-      // 刚切到自定义模式但尚未填写地址时回退系统代理，不报错
-      await session.defaultSession.setProxy({ mode: 'system' })
+  try {
+    if (s.osmProxyMode === 'custom') {
+      if (!s.osmProxyUrl) {
+        // 刚切到自定义模式但尚未填写地址时回退系统代理，不报错
+        await session.defaultSession.setProxy({ mode: 'system' })
+        await session.defaultSession.closeAllConnections()
+        return undefined
+      }
+      const parsed = parseProxyForPac(s.osmProxyUrl)
+      if ('error' in parsed) return parsed.error
+      const pacScript = buildOsmPacDataUrl(parsed.directive)
+      await session.defaultSession.setProxy({ mode: 'pac_script', pacScript })
       await session.defaultSession.closeAllConnections()
       return undefined
     }
-    const parsed = parseProxyForPac(s.osmProxyUrl)
-    if ('error' in parsed) return parsed.error
-    const pacScript = buildOsmPacDataUrl(parsed.directive)
-    await session.defaultSession.setProxy({ mode: 'pac_script', pacScript })
+
+    await session.defaultSession.setProxy({ mode: 'system' })
     await session.defaultSession.closeAllConnections()
     return undefined
+  } catch (err) {
+    console.error('[settings] 应用代理失败:', err)
+    return '应用代理配置失败，请检查代理格式或稍后重试'
   }
-
-  await session.defaultSession.setProxy({ mode: 'system' })
-  await session.defaultSession.closeAllConnections()
-  return undefined
 }
 
 /** 初始化设置：从 userData/settings.json 读取并应用代理配置 */
@@ -146,7 +164,11 @@ export async function initSettings(userDataDir: string): Promise<void> {
   const err = await applyOsmProxy(currentSettings)
   if (err) {
     console.warn('[settings] 忽略无效的 OSM 代理配置:', err)
-    await session.defaultSession.setProxy({ mode: 'system' })
+    try {
+      await session.defaultSession.setProxy({ mode: 'system' })
+    } catch {
+      // 忽略回退失败，确保不阻断应用启动
+    }
   }
 }
 
@@ -154,29 +176,38 @@ export function getSettings(): AppSettings {
   return { ...currentSettings }
 }
 
+/** 串行队列：防止并发 updateSettings 交错读写导致先前的修改被覆盖 */
+let updateChain: Promise<unknown> = Promise.resolve()
+
 /** 更新部分设置：校验代理、应用会话代理并持久化 */
-export async function updateSettings(patch: Partial<AppSettings>): Promise<SettingsUpdateResult> {
-  const next = sanitizeSettings(patch, currentSettings)
-  const proxyChanged =
-    next.osmProxyMode !== currentSettings.osmProxyMode ||
-    next.osmProxyUrl !== currentSettings.osmProxyUrl
+export function updateSettings(patch: Partial<AppSettings>): Promise<SettingsUpdateResult> {
+  const run = async (): Promise<SettingsUpdateResult> => {
+    const next = sanitizeSettings(patch, currentSettings)
+    const proxyChanged =
+      next.osmProxyMode !== currentSettings.osmProxyMode ||
+      next.osmProxyUrl !== currentSettings.osmProxyUrl
 
-  if (next.osmProxyMode === 'custom' && next.osmProxyUrl) {
-    const parsed = parseProxyForPac(next.osmProxyUrl)
-    if ('error' in parsed) {
-      return { settings: getSettings(), error: parsed.error }
+    if (next.osmProxyMode === 'custom' && next.osmProxyUrl) {
+      const parsed = parseProxyForPac(next.osmProxyUrl)
+      if ('error' in parsed) {
+        return { settings: getSettings(), error: parsed.error }
+      }
+      next.osmProxyUrl = parsed.normalized
     }
-    next.osmProxyUrl = parsed.normalized
+
+    if (proxyChanged) {
+      const err = await applyOsmProxy(next)
+      if (err) {
+        return { settings: getSettings(), error: err }
+      }
+    }
+
+    currentSettings = next
+    saveSettingsFile(currentSettings)
+    return { settings: getSettings() }
   }
 
-  if (proxyChanged) {
-    const err = await applyOsmProxy(next)
-    if (err) {
-      return { settings: getSettings(), error: err }
-    }
-  }
-
-  currentSettings = next
-  saveSettingsFile(currentSettings)
-  return { settings: getSettings() }
+  const result = updateChain.then(run, run)
+  updateChain = result.catch(() => undefined)
+  return result
 }

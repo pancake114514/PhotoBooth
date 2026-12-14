@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, Menu } from 'electron'
+import { app, shell, BrowserWindow, Menu, dialog, screen } from 'electron'
 import { join } from 'path'
 import { readFileSync, writeFileSync } from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -10,8 +10,6 @@ import { registerIpc } from './ipc'
 import { initSettings } from './settings'
 import { LAYOUT } from '../shared/types'
 
-registerSchemes()
-
 // 窗口最小尺寸：侧边栏拉到最宽时，主区仍能完整放下工具栏控件行（不压缩、不裁切）。
 // 渲染进程启动后会按实际侧边栏宽度调用 window:setMinWidth 收紧
 const MIN_WIDTH = LAYOUT.sidebarMax + LAYOUT.separator + LAYOUT.mainMin + LAYOUT.frame
@@ -21,12 +19,6 @@ const MIN_WIDTH = LAYOUT.sidebarMax + LAYOUT.separator + LAYOUT.mainMin + LAYOUT
 // 注意：此开关全局生效，但本应用唯一的 HTTPS 连接仅有地图瓦片（通过 <img> 加载），
 // 不影响其他功能。待高德修复 TLS 1.3 兼容后应移除此开关。
 app.commandLine.appendSwitch('ssl-version-max', 'tls1.2')
-
-// 单实例锁：第二实例激活已有窗口后退出
-const gotLock = app.requestSingleInstanceLock()
-if (!gotLock) {
-  app.quit()
-}
 
 // 窗口状态持久化：保存/恢复窗口尺寸和位置
 const windowStateFile = join(app.getPath('userData'), 'window-state.json')
@@ -39,10 +31,39 @@ interface WindowState {
   isMaximized?: boolean
 }
 
+/** 判断保存的窗口位置是否至少有足够区域落在当前任一可见显示器内 */
+function isVisibleOnAnyDisplay(x: number, y: number, width: number, height: number): boolean {
+  const minVisibleW = Math.min(120, width)
+  const minVisibleH = Math.min(80, height)
+  return screen.getAllDisplays().some(({ workArea }) => {
+    const overlapW = Math.min(x + width, workArea.x + workArea.width) - Math.max(x, workArea.x)
+    const overlapH = Math.min(y + height, workArea.y + workArea.height) - Math.max(y, workArea.y)
+    return overlapW >= minVisibleW && overlapH >= minVisibleH
+  })
+}
+
 function loadWindowState(): WindowState | null {
   try {
     const data = JSON.parse(readFileSync(windowStateFile, 'utf-8')) as WindowState
-    if (typeof data.width === 'number' && typeof data.height === 'number') return data
+    if (
+      typeof data.width === 'number' &&
+      Number.isFinite(data.width) &&
+      typeof data.height === 'number' &&
+      Number.isFinite(data.height)
+    ) {
+      const width = Math.max(Math.round(data.width), MIN_WIDTH)
+      const height = Math.max(Math.round(data.height), LAYOUT.minHeight)
+      const hasPos =
+        typeof data.x === 'number' &&
+        Number.isFinite(data.x) &&
+        typeof data.y === 'number' &&
+        Number.isFinite(data.y)
+      if (hasPos && isVisibleOnAnyDisplay(data.x!, data.y!, width, height)) {
+        return { width, height, x: data.x, y: data.y, isMaximized: Boolean(data.isMaximized) }
+      }
+      // 外接显示器断开等导致坐标落出屏幕：仅恢复尺寸与最大化状态，由系统居中定位
+      return { width, height, isMaximized: Boolean(data.isMaximized) }
+    }
   } catch {
     // 文件不存在或解析失败：使用默认值
   }
@@ -50,6 +71,7 @@ function loadWindowState(): WindowState | null {
 }
 
 function saveWindowState(win: BrowserWindow): void {
+  if (win.isDestroyed() || win.isFullScreen()) return
   const isMaximized = win.isMaximized()
   const bounds = isMaximized ? win.getNormalBounds() : win.getBounds()
   const state: WindowState = { ...bounds, isMaximized }
@@ -123,9 +145,31 @@ function createWindow(): void {
   mainWindow.on('move', scheduleSave)
   mainWindow.on('maximize', scheduleSave)
   mainWindow.on('unmaximize', scheduleSave)
+  mainWindow.on('enter-full-screen', () => {
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('window:fullscreen-change', true)
+    }
+  })
+  mainWindow.on('leave-full-screen', () => {
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('window:fullscreen-change', false)
+    }
+  })
   mainWindow.on('close', () => {
     if (saveTimer) clearTimeout(saveTimer)
     saveWindowState(mainWindow)
+  })
+
+  // 阻止拖入本地文件或意外链接导航离开应用页面
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+      try {
+        if (new URL(url).origin === new URL(process.env['ELECTRON_RENDERER_URL']).origin) return
+      } catch {
+        // 非法 URL：阻止
+      }
+    }
+    event.preventDefault()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -148,10 +192,14 @@ function createWindow(): void {
   }
 }
 
-app.whenReady().then(async () => {
-  electronApp.setAppUserModelId('com.photobooth')
+// 单实例锁：第二实例退出，不执行后续数据库与窗口初始化
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  registerSchemes()
 
-  // 第二实例启动时：聚焦已有窗口
+  // 在 whenReady 前注册 second-instance，避免启动期间漏接第二实例激活事件
   app.on('second-instance', () => {
     const windows = BrowserWindow.getAllWindows()
     if (windows.length > 0) {
@@ -162,29 +210,40 @@ app.whenReady().then(async () => {
     }
   })
 
-  app.on('browser-window-created', (_, window) => {
-    optimizer.watchWindowShortcuts(window)
+  app
+    .whenReady()
+    .then(async () => {
+      electronApp.setAppUserModelId('com.photobooth.app')
+
+      app.on('browser-window-created', (_, window) => {
+        optimizer.watchWindowShortcuts(window)
+      })
+
+      initDb(join(app.getPath('userData'), 'photobooth.db'))
+      initThumbs(app.getPath('userData'))
+      await initSettings(app.getPath('userData'))
+      registerProtocols()
+      registerIpc()
+
+      createWindow()
+
+      app.on('activate', function () {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      })
+    })
+    .catch((err) => {
+      console.error('[startup] 应用初始化失败:', err)
+      dialog.showErrorBox('PhotoBooth 启动失败', err instanceof Error ? err.message : String(err))
+      app.quit()
+    })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit()
+    }
   })
 
-  initDb(join(app.getPath('userData'), 'photobooth.db'))
-  initThumbs(app.getPath('userData'))
-  await initSettings(app.getPath('userData'))
-  registerProtocols()
-  registerIpc()
-
-  createWindow()
-
-  app.on('activate', function () {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  app.on('will-quit', () => {
+    closeDb()
   })
-})
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
-})
-
-app.on('will-quit', () => {
-  closeDb()
-})
+}

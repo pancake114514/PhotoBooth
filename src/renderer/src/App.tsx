@@ -173,7 +173,9 @@ function App(): React.JSX.Element {
     return () => clearTimeout(t)
   }, [searchInput])
 
-  const loadSeq = useRef(0) // 请求序号，防止快速切换时的竞态
+  const loadSeq = useRef(0) // 列表请求序号，防止快速切换时的竞态
+  const gpsSeq = useRef(0) // 地图 GPS 请求序号，防止快速切换时的竞态
+  const lastMinWidthRef = useRef<number | null>(null)
   const activeIdRef = useRef<number | null>(null)
   useEffect(() => {
     activeIdRef.current = activeId
@@ -182,6 +184,14 @@ function App(): React.JSX.Element {
   useEffect(() => {
     viewRef.current = view
   }, [view])
+  const photosRef = useRef<Photo[]>(photos)
+  useEffect(() => {
+    photosRef.current = photos
+  }, [photos])
+  const gpsPhotosRef = useRef<Photo[]>(gpsPhotos)
+  useEffect(() => {
+    gpsPhotosRef.current = gpsPhotos
+  }, [gpsPhotos])
 
   const opts = useMemo<PhotoListOptions>(() => {
     const next: PhotoListOptions = { sortBy, search: search || undefined }
@@ -230,17 +240,29 @@ function App(): React.JSX.Element {
   }, [])
 
   const loadGps = useCallback(async (folderId: number) => {
+    const seq = ++gpsSeq.current
     const res = await window.api.photos.gpsList(folderId, optsRef.current)
+    if (seq !== gpsSeq.current) return // 已被更新的请求取代
     setGpsPhotos(res.photos)
     setGpsTotal(res.total)
   }, [])
 
-  // 切换文件夹 / 过滤 / 排序 / 搜索 / 视图 → 重新加载
+  // 切换文件夹 / 过滤 / 排序 / 搜索 / 视图 → 重新加载；无激活相册时清空脏状态
   useEffect(() => {
-    if (activeId == null) return
     // setTimeout 排程：loadPage/loadGps 内部有同步 setState，
     // 直接调用会触发 react-hooks/set-state-in-effect 报错（与初始加载同款处理）
     const timer = setTimeout(() => {
+      if (activeId == null) {
+        loadSeq.current++
+        gpsSeq.current++
+        setPhotos([])
+        setTotal(0)
+        setGpsPhotos([])
+        setGpsTotal(0)
+        setLoading(false)
+        setLightbox(null)
+        return
+      }
       if (view === 'map') {
         void loadGps(activeId)
       } else {
@@ -255,8 +277,10 @@ function App(): React.JSX.Element {
     const off = window.api.onScanProgress((p) => {
       setScanMap((m) => ({ ...m, [p.folderId]: p }))
       if (p.phase === 'done' || p.phase === 'error') {
-        // 扫描完成提示（含增量跳过信息），3 秒后自动消失
-        if (p.phase === 'done' && p.message) {
+        if (p.phase === 'error') {
+          showNotice(p.message ? `扫描失败：${p.message}` : '扫描失败')
+        } else if (p.message) {
+          // 扫描完成提示（含增量跳过信息），3 秒后自动消失
           showNotice(p.message)
         }
         void refreshFolders() // 更新文件夹照片计数
@@ -264,8 +288,7 @@ function App(): React.JSX.Element {
           if (viewRef.current === 'map') {
             void loadGps(p.folderId)
           } else {
-            setPhotos([])
-            setTotal(0)
+            // 直接覆盖加载，避免先清空列表导致网格白闪与滚动条跳动
             void loadPage(p.folderId, 0, false)
           }
         }
@@ -301,31 +324,64 @@ function App(): React.JSX.Element {
     return true
   }, [])
 
-  /** 评分/收藏变更：同步更新网格、地图、Lightbox 三处数据 */
+  /** 评分/收藏变更：同步更新网格、地图、Lightbox 三处数据；不再满足过滤时原位移除，避免 Lightbox 闪退重挂载 */
   const applyMeta = useCallback(
-    (photo: Photo, patch: Partial<Photo>) => {
+    (photo: Photo, patch: Partial<Photo>): boolean => {
       const updated = { ...photo, ...patch }
-      setPhotos((prev) => prev.map((p) => (p.id === photo.id ? updated : p)))
-      setGpsPhotos((prev) => prev.map((p) => (p.id === photo.id ? updated : p)))
-      if (!matchesFilter(updated)) reloadActive() // 不再满足过滤条件 → 从列表消失
+      if (matchesFilter(updated)) {
+        setPhotos((prev) => prev.map((p) => (p.id === photo.id ? updated : p)))
+        setGpsPhotos((prev) => prev.map((p) => (p.id === photo.id ? updated : p)))
+        return true
+      }
+
+      const hadInGrid = photosRef.current.some((p) => p.id === photo.id)
+      const hadInGps = gpsPhotosRef.current.some((p) => p.id === photo.id)
+      const nextGridLen = hadInGrid ? photosRef.current.length - 1 : photosRef.current.length
+      const nextGpsLen = hadInGps ? gpsPhotosRef.current.length - 1 : gpsPhotosRef.current.length
+
+      if (hadInGrid) {
+        setPhotos((prev) => prev.filter((p) => p.id !== photo.id))
+        setTotal((t) => Math.max(0, t - 1))
+      }
+      if (hadInGps) {
+        setGpsPhotos((prev) => prev.filter((p) => p.id !== photo.id))
+      }
+      if (hadInGrid || hadInGps) {
+        setGpsTotal((t) => Math.max(0, t - 1))
+      }
+      setLightbox((cur) => {
+        if (!cur) return null
+        const len = cur.source === 'grid' ? nextGridLen : nextGpsLen
+        if (len <= 0) return null
+        return cur.index >= len ? { ...cur, index: len - 1 } : cur
+      })
+      return false
     },
-    [matchesFilter, reloadActive]
+    [matchesFilter]
   )
 
   const handleSetRating = (photo: Photo, rating: number): void => {
     const prevRating = photo.rating
-    applyMeta(photo, { rating })
+    const kept = applyMeta(photo, { rating })
     window.api.photos.setRating(photo.id, rating).catch(() => {
-      applyMeta(photo, { rating: prevRating })
+      if (kept) {
+        applyMeta(photo, { rating: prevRating })
+      } else {
+        reloadActive()
+      }
       showNotice('评分保存失败，已回滚')
     })
   }
 
   const handleSetFavorite = (photo: Photo, favorite: boolean): void => {
     const prevFavorite = photo.favorite
-    applyMeta(photo, { favorite: favorite ? 1 : 0 })
+    const kept = applyMeta(photo, { favorite: favorite ? 1 : 0 })
     window.api.photos.setFavorite(photo.id, favorite).catch(() => {
-      applyMeta(photo, { favorite: prevFavorite })
+      if (kept) {
+        applyMeta(photo, { favorite: prevFavorite })
+      } else {
+        reloadActive()
+      }
       showNotice('收藏状态保存失败，已回滚')
     })
   }
@@ -362,8 +418,10 @@ function App(): React.JSX.Element {
   }
 
   const handleRemove = async (id: number): Promise<void> => {
-    await window.api.folders.remove(id)
-    await refreshFolders()
+    const removed = await window.api.folders.remove(id)
+    if (removed) {
+      await refreshFolders()
+    }
   }
 
   const handleRescan = (id: number): void => {
@@ -416,10 +474,14 @@ function App(): React.JSX.Element {
           panelRef={sidebarPanelRef}
           onResize={(size) => {
             setSidebarCollapsed(size.inPixels < 100)
-            // 窗口最小宽度跟随侧边栏宽度：窗口可以缩到刚好放下工具栏控件行
-            void window.api.setMinWidth(
+            // 窗口最小宽度跟随侧边栏宽度（含折叠态）；去重避免拖拽时重复发 IPC
+            const nextMin = Math.round(
               size.inPixels + LAYOUT.separator + LAYOUT.mainMin + LAYOUT.frame
             )
+            if (lastMinWidthRef.current !== nextMin) {
+              lastMinWidthRef.current = nextMin
+              void window.api.setMinWidth(nextMin)
+            }
           }}
         >
           <Sidebar
