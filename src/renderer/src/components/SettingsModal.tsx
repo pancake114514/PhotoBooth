@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type {
   AppSettings,
   BasemapId,
@@ -48,34 +48,71 @@ const PROXY_MODE_OPTIONS: Array<{ value: OsmProxyMode; label: string }> = [
 
 /** 设置弹窗：浏览与看图偏好、地图默认底图与 OSM 独立代理 */
 function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Element {
-  const [proxyInput, setProxyInput] = useState(settings.osmProxyUrl)
+  // draftProxy 为 null 时跟随外部 settings.osmProxyUrl，避免启动异步加载设置后输入框滞后
+  const [draftProxy, setDraftProxy] = useState<string | null>(null)
+  const proxyInput = draftProxy ?? settings.osmProxyUrl
   const [proxyError, setProxyError] = useState<string | null>(null)
   const [proxySaved, setProxySaved] = useState(false)
   const [savingProxy, setSavingProxy] = useState(false)
+  const modalRef = useRef<HTMLDivElement>(null)
 
-  // 按 Esc 关闭设置弹窗
+  // 打开时聚焦弹窗、支持 Esc 关闭与 Tab 焦点陷阱，关闭后归还焦点
   useEffect(() => {
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    modalRef.current?.focus()
+
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault()
         onClose()
+        return
+      }
+      if (e.key === 'Tab' && modalRef.current) {
+        const focusables = Array.from(
+          modalRef.current.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])'
+          )
+        )
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey) {
+          if (document.activeElement === first || document.activeElement === modalRef.current) {
+            e.preventDefault()
+            last.focus()
+          }
+        } else if (document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      prevFocus?.focus()
+    }
   }, [onClose])
 
   const handleProxyMode = async (mode: OsmProxyMode): Promise<void> => {
     setProxyError(null)
     setProxySaved(false)
     if (mode === 'system') {
-      await onUpdate({ osmProxyMode: 'system' })
+      try {
+        await onUpdate({ osmProxyMode: 'system' })
+      } catch {
+        setProxyError('切换代理模式失败，请稍后重试')
+      }
       return
     }
     // 切到自定义代理：若已有地址则直接校验并应用，否则仅切换模式等待输入
     const trimmed = proxyInput.trim()
     if (!trimmed) {
-      await onUpdate({ osmProxyMode: 'custom', osmProxyUrl: '' })
+      try {
+        await onUpdate({ osmProxyMode: 'custom', osmProxyUrl: '' })
+      } catch {
+        setProxyError('切换代理模式失败，请稍后重试')
+      }
       return
     }
     setSavingProxy(true)
@@ -84,9 +121,11 @@ function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Elemen
       if (res.error) {
         setProxyError(res.error)
       } else {
-        setProxyInput(res.settings.osmProxyUrl)
+        setDraftProxy(null)
         setProxySaved(true)
       }
+    } catch {
+      setProxyError('应用代理失败，请稍后重试')
     } finally {
       setSavingProxy(false)
     }
@@ -106,9 +145,11 @@ function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Elemen
       if (res.error) {
         setProxyError(res.error)
       } else {
-        setProxyInput(res.settings.osmProxyUrl)
+        setDraftProxy(null)
         setProxySaved(true)
       }
+    } catch {
+      setProxyError('应用代理失败，请稍后重试')
     } finally {
       setSavingProxy(false)
     }
@@ -117,6 +158,8 @@ function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Elemen
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
+        ref={modalRef}
+        tabIndex={-1}
         className="settings-modal"
         role="dialog"
         aria-modal="true"
@@ -281,7 +324,7 @@ function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Elemen
                     placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
                     value={proxyInput}
                     onChange={(e) => {
-                      setProxyInput(e.target.value)
+                      setDraftProxy(e.target.value)
                       setProxyError(null)
                       setProxySaved(false)
                     }}

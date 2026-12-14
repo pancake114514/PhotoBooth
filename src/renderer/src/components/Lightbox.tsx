@@ -57,6 +57,7 @@ function Lightbox({
   const offsetRef = useRef({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
   const dragStartRef = useRef<{ px: number; py: number; ox: number; oy: number } | null>(null)
+  const didDragRef = useRef(false)
 
   // 适应模式：fit = 适应窗口，actual = 原始尺寸（1:1 像素）
   const [fitMode, setFitMode] = useState<FitMode>('fit')
@@ -483,9 +484,12 @@ function Lightbox({
   if (!photo) return <></>
 
   const isPanning = zoom > 1 || overflow
-  const onMouseDown = (e: React.MouseEvent): void => {
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (!isPanning || e.button !== 0) return
+    if ((e.target as HTMLElement).closest('button')) return
     e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    didDragRef.current = false
     dragStartRef.current = {
       px: e.clientX,
       py: e.clientY,
@@ -494,16 +498,29 @@ function Lightbox({
     }
     setDragging(true)
   }
-  const onMouseMove = (e: React.MouseEvent): void => {
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
     const d = dragStartRef.current
     if (!d) return
-    const v = clampOffset(d.ox + (e.clientX - d.px), d.oy + (e.clientY - d.py))
+    const dx = e.clientX - d.px
+    const dy = e.clientY - d.py
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) didDragRef.current = true
+    const v = clampOffset(d.ox + dx, d.oy + dy)
     offsetRef.current = v
     setOffset(v)
   }
-  const onMouseUp = (): void => {
+  const onPointerEnd = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!dragStartRef.current) return
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
     dragStartRef.current = null
     setDragging(false)
+  }
+  const onStageClick = (e: React.MouseEvent): void => {
+    if (didDragRef.current) {
+      didDragRef.current = false
+      e.stopPropagation()
+    }
   }
 
   // 双击全屏切换
@@ -533,10 +550,11 @@ function Lightbox({
       <div
         className={`lightbox-stage${isPanning ? ' pannable' : ''}${dragging ? ' dragging' : ''}`}
         ref={stageRef}
-        onMouseDown={onMouseDown}
-        onMouseMove={onMouseMove}
-        onMouseUp={onMouseUp}
-        onMouseLeave={onMouseUp}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+        onClick={onStageClick}
         onDoubleClick={onDoubleClick}
       >
         <img

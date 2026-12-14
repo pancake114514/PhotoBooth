@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS photos (
   fnumber REAL,
   iso INTEGER,
   exposure TEXT,
-  focal_length INTEGER,
+  focal_length REAL,
   gps_lat REAL,
   gps_lng REAL,
   gps_alt REAL,
@@ -46,15 +46,23 @@ CREATE TABLE IF NOT EXISTS photos (
 );
 CREATE INDEX IF NOT EXISTS idx_photos_folder ON photos(folder_id);
 CREATE INDEX IF NOT EXISTS idx_photos_taken ON photos(taken_at);
+CREATE INDEX IF NOT EXISTS idx_photos_folder_taken ON photos(folder_id, taken_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_photos_folder_name ON photos(folder_id, filename COLLATE NOCASE, id);
 CREATE INDEX IF NOT EXISTS idx_photos_gps ON photos(gps_lat, gps_lng);
 CREATE INDEX IF NOT EXISTS idx_photos_rating ON photos(rating, favorite);
 `
+
+const SCHEMA_VERSION = 1
 
 export function initDb(dbPath: string): void {
   db = new Database(dbPath)
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
   db.exec(SCHEMA)
+  const currentVersion = db.pragma('user_version', { simple: true }) as number
+  if (currentVersion < SCHEMA_VERSION) {
+    db.pragma(`user_version = ${SCHEMA_VERSION}`)
+  }
 }
 
 export function closeDb(): void {
@@ -164,12 +172,12 @@ function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (m) => '\\' + m)
 }
 
-/** 追加搜索条件（文件名/路径模糊匹配） */
+/** 追加搜索条件（文件名模糊匹配，与 UI 搜索框提示一致） */
 function pushSearchClause(where: string[], params: Array<string | number>, search?: string): void {
   if (!search || !search.trim()) return
   const like = `%${escapeLike(search.trim())}%`
-  where.push(`(filename LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\')`)
-  params.push(like, like)
+  where.push(`filename LIKE ? ESCAPE '\\'`)
+  params.push(like)
 }
 
 /** 构建过滤/搜索 WHERE 子句和参数（listPhotos 和 listGpsPhotos 共用） */
@@ -306,9 +314,7 @@ export interface PhotoRecord {
   gpsAlt: number | null
 }
 
-export function upsertPhoto(p: PhotoRecord): void {
-  db.prepare(
-    `INSERT INTO photos (folder_id, path, filename, size, mtime, width, height, format,
+const UPSERT_PHOTO_SQL = `INSERT INTO photos (folder_id, path, filename, size, mtime, width, height, format,
        thumb_path, taken_at, make, model, lens, fnumber, iso, exposure, focal_length,
        gps_lat, gps_lng, gps_alt, created_at)
      VALUES (@folderId, @path, @filename, @size, @mtime, @width, @height, @format,
@@ -323,7 +329,30 @@ export function upsertPhoto(p: PhotoRecord): void {
        focal_length = excluded.focal_length, gps_lat = excluded.gps_lat,
        gps_lng = excluded.gps_lng, gps_alt = excluded.gps_alt
      -- 注意：不更新 rating / favorite，保留用户数据`
-  ).run({ ...p, createdAt: Date.now() })
+
+export function upsertPhoto(p: PhotoRecord): void {
+  db.prepare(UPSERT_PHOTO_SQL).run({ ...p, createdAt: Date.now() })
+}
+
+/** 批量写入扫描结果（单事务提交，大幅减少大相册 WAL 写入开销） */
+export function flushScanBatch(
+  folderId: number,
+  records: PhotoRecord[],
+  markedPaths: string[]
+): void {
+  if (records.length === 0 && markedPaths.length === 0) return
+  const upsertStmt = db.prepare(UPSERT_PHOTO_SQL)
+  const markStmt = db.prepare('INSERT INTO tmp_scan (folder_id, path) VALUES (?, ?)')
+  const now = Date.now()
+  const tx = db.transaction(() => {
+    for (const p of records) {
+      upsertStmt.run({ ...p, createdAt: now })
+    }
+    for (const path of markedPaths) {
+      markStmt.run(folderId, path)
+    }
+  })
+  tx()
 }
 
 /** 开始一次扫描：登记本次将处理的文件集合，供扫描结束后清理已删除文件 */

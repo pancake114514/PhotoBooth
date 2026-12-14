@@ -29,7 +29,7 @@ const EMPTY: ParsedExif = {
 }
 
 /** 将 [deg, min, sec]（+Ref）转为十进制经纬度 */
-function dmsToDecimal(dms: unknown, ref: unknown): number | null {
+export function dmsToDecimal(dms: unknown, ref: unknown): number | null {
   if (!Array.isArray(dms) || dms.length < 3) return null
   const [d, m, s] = dms.map((v) => Number(v))
   if ([d, m, s].some((v) => Number.isNaN(v))) return null
@@ -48,20 +48,26 @@ function toNumber(v: unknown): number | null {
   return null
 }
 
+export function toFocalLength(v: unknown): number | null {
+  const n = toNumber(v)
+  if (n == null || n <= 0) return null
+  return Math.round(n * 100) / 100
+}
+
 function toInt(v: unknown): number | null {
   const n = toNumber(v)
   return n == null ? null : Math.round(n)
 }
 
 /** 秒 → "1/125s" / "2s" */
-function formatExposure(v: unknown): string | null {
+export function formatExposure(v: unknown): string | null {
   const n = toNumber(v)
   if (n == null || n <= 0) return null
   if (n < 1) return `1/${Math.round(1 / n)}s`
   return `${n}s`
 }
 
-function toDate(v: unknown): number | null {
+export function toDate(v: unknown): number | null {
   if (v == null) return null
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.getTime()
   // exifr 的 ExifDateTime
@@ -135,7 +141,7 @@ async function parseExifInternal(filePath: string): Promise<ParsedExif> {
       fnumber: toNumber(out.FNumber),
       iso: toInt(out.ISO),
       exposure: formatExposure(out.ExposureTime),
-      focalLength: toInt(out.FocalLength),
+      focalLength: toFocalLength(out.FocalLength),
       gpsLat: validGps ? rawLat : null,
       gpsLng: validGps ? rawLng : null,
       gpsAlt: alt === null ? null : belowSeaLevel ? -alt : alt

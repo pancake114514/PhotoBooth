@@ -17,6 +17,9 @@ function RatingStars({ value, onChange, size = 18 }: Props): React.JSX.Element {
         <button
           key={i}
           type="button"
+          role="radio"
+          aria-checked={value === i}
+          aria-label={`${i} 星`}
           className={`star${(hover || value) >= i ? ' on' : ''}`}
           title={`${i} 星`}
           onClick={() => onChange(value === i ? 0 : i)}

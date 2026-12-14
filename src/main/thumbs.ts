@@ -88,27 +88,21 @@ function maybeCleanCache(): void {
 }
 
 /**
- * 删除原文件对应的缓存（缩略图 + 大图预览）。
+ * 异步删除原文件对应的缓存（缩略图 + 大图预览），避免循环内同步 existsSync 阻塞主进程。
  * 用于照片被删除/移除文件夹后的孤儿清理：缩略图仅在原文件消失时清除。
  */
 export function removeCacheFiles(filePaths: string[]): void {
   for (const p of filePaths) {
     const key = thumbFileName(p)
     // 缩略图缓存：sha1.jpg
-    const thumb = join(thumbsDir, key)
-    if (existsSync(thumb)) {
-      unlink(thumb).catch(() => {
-        // 删除失败（占用等）：忽略，下次扫描再清理
-      })
-    }
+    void unlink(join(thumbsDir, key)).catch(() => {
+      // 文件不存在或被占用：忽略
+    })
     // 预览缓存：旧版 sha1.jpg 与新版 sha1-pv.jpg 都清理
     for (const name of [key, previewFileName(p)]) {
-      const f = join(previewsDir, name)
-      if (existsSync(f)) {
-        unlink(f).catch(() => {
-          // 删除失败（占用等）：忽略，下次扫描再清理
-        })
-      }
+      void unlink(join(previewsDir, name)).catch(() => {
+        // 文件不存在或被占用：忽略
+      })
     }
   }
 }

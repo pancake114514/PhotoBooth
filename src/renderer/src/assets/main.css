@@ -757,6 +757,11 @@
   opacity: 1;
 }
 
+.cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .cell-badges {
   position: absolute;
   top: 6px;
@@ -1149,7 +1154,7 @@
 .slideshow-progress-bar {
   height: 100%;
   background: var(--accent);
-  animation: slideshow-fill 3s linear;
+  animation: slideshow-fill 3s linear forwards;
 }
 
 @keyframes slideshow-fill {
@@ -1329,6 +1334,7 @@
   border-radius: 16px;
   background: var(--bg-sidebar);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  outline: none;
 }
 
 .settings-header {

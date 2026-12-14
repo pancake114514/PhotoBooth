@@ -4,7 +4,14 @@ import { BrowserWindow } from 'electron'
 import { IMAGE_EXTS } from './constants'
 import { parseExif } from './exif'
 import { generateThumb, getThumbsDir, removeCacheFiles } from './thumbs'
-import { getExistingRecords, scanAbort, scanBegin, scanEnd, scanMark, upsertPhoto } from './db'
+import {
+  flushScanBatch,
+  getExistingRecords,
+  scanAbort,
+  scanBegin,
+  scanEnd,
+  type PhotoRecord
+} from './db'
 import type { ScanProgress } from '../shared/types'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '$RECYCLE.BIN'])
@@ -110,6 +117,17 @@ async function runScan(folderId: number, dir: string): Promise<void> {
     // 增量扫描：已存在且 mtime/size 未变化的文件跳过 EXIF/缩略图处理
     const existing = getExistingRecords(folderId)
     let skipped = 0
+    const BATCH_SIZE = 50
+    let pendingRecords: PhotoRecord[] = []
+    let pendingMarks: string[] = []
+    const flushBatch = (): void => {
+      if (pendingRecords.length === 0 && pendingMarks.length === 0) return
+      const records = pendingRecords
+      const marks = pendingMarks
+      pendingRecords = []
+      pendingMarks = []
+      flushScanBatch(folderId, records, marks)
+    }
 
     await mapLimit(files, 4, async (filePath) => {
       if (cancelFlags.get(folderId)) return // 取消后快速跳过剩余文件
@@ -131,13 +149,13 @@ async function runScan(folderId: number, dir: string): Promise<void> {
         if (cancelFlags.get(folderId)) return
         if (prev && prev.mtime === mtime && prev.size === st.size && thumbExists) {
           skipped++
-          scanMark(folderId, filePath) // 保持记录存在，不重新解析
+          pendingMarks.push(filePath) // 保持记录存在，不重新解析
         } else {
           const exif = await parseExif(filePath)
           if (cancelFlags.get(folderId)) return
           const { thumbPath, width, height } = await generateThumb(filePath)
           if (cancelFlags.get(folderId)) return
-          upsertPhoto({
+          pendingRecords.push({
             folderId,
             path: filePath,
             filename: basename(filePath),
@@ -159,7 +177,10 @@ async function runScan(folderId: number, dir: string): Promise<void> {
             gpsLng: exif.gpsLng,
             gpsAlt: exif.gpsAlt
           })
-          scanMark(folderId, filePath)
+          pendingMarks.push(filePath)
+        }
+        if (pendingMarks.length >= BATCH_SIZE) {
+          flushBatch()
         }
       } catch (e) {
         // 单文件失败（扫描中被移动/删除等）：跳过，输出警告日志便于调试
@@ -170,6 +191,9 @@ async function runScan(folderId: number, dir: string): Promise<void> {
         sendProgress({ folderId, phase: 'processing', done, total })
       }
     })
+
+    // 提交剩余未满批次的记录
+    flushBatch()
 
     const cancelled = cancelFlags.get(folderId)
 

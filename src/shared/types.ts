@@ -113,7 +113,7 @@ export interface PhotoListOptions {
   /** 显示不少于该星数的照片 */
   minRating?: number
   sortBy?: SortBy
-  /** 文件名/路径关键字搜索 */
+  /** 文件名关键字搜索 */
   search?: string
 }
 

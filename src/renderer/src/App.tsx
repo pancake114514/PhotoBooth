@@ -81,6 +81,16 @@ interface LightboxState {
   index: number
 }
 
+/** 校验持久化的视图模式 */
+function clampView(v: unknown): View {
+  return v === 'map' ? 'map' : 'grid'
+}
+
+/** 校验持久化的排序方式 */
+function clampSortBy(v: unknown): SortBy {
+  return v === 'taken_asc' || v === 'filename' ? v : 'taken_desc'
+}
+
 /** 校验持久化的精确星级：0–5 的整数，非法值视为未选 */
 function clampExactRating(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(5, Math.max(0, Math.round(v))) : 0
@@ -92,18 +102,25 @@ function clampGtRating(v: unknown): number | null {
 }
 
 function App(): React.JSX.Element {
-  const saved = loadUiState()
-  // 持久化的筛选条件先校验成普通变量，再交给 useState（初值里带条件表达式会让 React Compiler 误判 setter 不稳定）
-  const savedFilter: BaseFilter = saved.filter === 'favorite' ? 'favorite' : 'all'
-  const savedExact = clampExactRating(saved.exactRating)
-  const savedGt = clampGtRating(saved.gtRating)
-  const savedCell =
-    typeof saved.cell === 'number' && Number.isFinite(saved.cell)
-      ? clampCell(saved.cell)
-      : CELL_DEFAULT
+  // 仅在首次挂载时同步读取并校验 localStorage，避免每次重渲染重复 JSON.parse
+  const [initialUi] = useState(() => {
+    const saved = loadUiState()
+    return {
+      view: clampView(saved.view),
+      filter: (saved.filter === 'favorite' ? 'favorite' : 'all') as BaseFilter,
+      exactRating: clampExactRating(saved.exactRating),
+      gtRating: clampGtRating(saved.gtRating),
+      sortBy: clampSortBy(saved.sortBy),
+      sidebarCollapsed: saved.sidebarCollapsed === true,
+      cell:
+        typeof saved.cell === 'number' && Number.isFinite(saved.cell)
+          ? clampCell(saved.cell)
+          : CELL_DEFAULT
+    }
+  })
   const [folders, setFolders] = useState<Folder[]>([])
   const [activeId, setActiveId] = useState<number | null>(null)
-  const [view, setView] = useState<View>(saved.view ?? 'grid')
+  const [view, setView] = useState<View>(initialUi.view)
   const [photos, setPhotos] = useState<Photo[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
@@ -111,14 +128,14 @@ function App(): React.JSX.Element {
   const [gpsTotal, setGpsTotal] = useState(0)
   const [scanMap, setScanMap] = useState<Record<number, ScanProgress>>({})
   const [lightbox, setLightbox] = useState<LightboxState | null>(null)
-  const [filter, setFilter] = useState<BaseFilter>(savedFilter)
-  const [exactRating, setExactRating] = useState(savedExact)
-  const [gtRating, setGtRating] = useState<number | null>(savedGt)
-  const [sortBy, setSortBy] = useState<SortBy>(saved.sortBy ?? 'taken_desc')
+  const [filter, setFilter] = useState<BaseFilter>(initialUi.filter)
+  const [exactRating, setExactRating] = useState(initialUi.exactRating)
+  const [gtRating, setGtRating] = useState<number | null>(initialUi.gtRating)
+  const [sortBy, setSortBy] = useState<SortBy>(initialUi.sortBy)
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(saved.sidebarCollapsed ?? false)
-  const [cell, setCell] = useState(savedCell)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(initialUi.sidebarCollapsed)
+  const [cell, setCell] = useState(initialUi.cell)
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [osmProxyVersion, setOsmProxyVersion] = useState(0)
@@ -143,6 +160,13 @@ function App(): React.JSX.Element {
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
     }
   }, [])
+
+  // 恢复持久化的侧边栏折叠状态（避免 Panel 默认展开后把 collapsed 覆盖回 false）
+  useEffect(() => {
+    if (initialUi.sidebarCollapsed) {
+      sidebarPanelRef.current?.collapse()
+    }
+  }, [initialUi.sidebarCollapsed, sidebarPanelRef])
 
   // 状态持久化：view / filterId / sortBy / sidebarCollapsed 变更时保存
   useEffect(() => {
@@ -468,7 +492,7 @@ function App(): React.JSX.Element {
           collapsedSize={LAYOUT.sidebarCollapsed}
           minSize={LAYOUT.sidebarMin}
           maxSize={LAYOUT.sidebarMax}
-          defaultSize={LAYOUT.sidebarDefault}
+          defaultSize={initialUi.sidebarCollapsed ? LAYOUT.sidebarCollapsed : LAYOUT.sidebarDefault}
           // 窗口缩放时保持像素宽度不变，只有拖动分隔条才改变宽度
           groupResizeBehavior="preserve-pixel-size"
           panelRef={sidebarPanelRef}
@@ -624,6 +648,7 @@ function App(): React.JSX.Element {
             )}
             {view === 'grid' ? (
               <PhotoGrid
+                folderId={activeId}
                 photos={photos}
                 total={total}
                 loading={loading}

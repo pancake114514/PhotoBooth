@@ -39,6 +39,7 @@ function Dropdown<T extends string | number | null>({
   // 禁用时不显示菜单（例如切到地图视图后排序不再可用）
   const isOpen = open && !disabled
   const rootRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const popupRef = useRef<HTMLUListElement>(null)
 
   // 打开时把焦点移到选中项（没有选中项则移到第一项），方便键盘操作
@@ -58,7 +59,10 @@ function Dropdown<T extends string | number | null>({
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
     }
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
     }
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -81,6 +85,7 @@ function Dropdown<T extends string | number | null>({
     <div className={className ? `menu ${className}` : 'menu'} ref={rootRef}>
       {compact ? (
         <button
+          ref={triggerRef}
           type="button"
           className={`menu-chevron${active ? ' on' : ''}`}
           aria-haspopup="listbox"
@@ -94,6 +99,7 @@ function Dropdown<T extends string | number | null>({
         </button>
       ) : (
         <button
+          ref={triggerRef}
           type="button"
           className={`menu-btn${active ? ' on' : ''}`}
           aria-haspopup="listbox"
@@ -109,7 +115,7 @@ function Dropdown<T extends string | number | null>({
       {isOpen && (
         <ul className="menu-popup" role="listbox" ref={popupRef} onKeyDown={onPopupKeyDown}>
           {options.map((o) => (
-            <li key={String(o.value)}>
+            <li key={String(o.value)} role="presentation">
               <button
                 type="button"
                 role="option"
@@ -118,6 +124,7 @@ function Dropdown<T extends string | number | null>({
                 onClick={() => {
                   onChange(o.value)
                   setOpen(false)
+                  triggerRef.current?.focus()
                 }}
               >
                 {o.label}

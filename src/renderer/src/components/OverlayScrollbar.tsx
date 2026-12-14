@@ -119,6 +119,9 @@ function OverlayScrollbar({ target }: Props): React.JSX.Element | null {
       ro.disconnect()
       mo.disconnect()
       clearHideTimer()
+      hoveringRef.current = false
+      draggingRef.current = false
+      dragStartRef.current = null
     }
   }, [target, syncThumb, reveal, clearHideTimer])
 
@@ -163,6 +166,7 @@ function OverlayScrollbar({ target }: Props): React.JSX.Element | null {
     const start = dragStartRef.current
     const track = trackRef.current
     if (!start || !track) return
+    e.preventDefault()
     const maxScroll = target.scrollHeight - target.clientHeight
     const maxThumbTop = track.clientHeight - thumbHRef.current
     if (maxScroll <= 0 || maxThumbTop <= 0) return

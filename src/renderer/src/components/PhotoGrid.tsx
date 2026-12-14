@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Photo } from '../../../shared/types'
 import { formatDate } from '../utils/format'
 import { useGridReflow } from '../hooks/useGridReflow'
@@ -6,6 +6,7 @@ import Icon from './Icons'
 import OverlayScrollbar from './OverlayScrollbar'
 
 interface Props {
+  folderId: number | null
   photos: Photo[]
   total: number
   loading: boolean
@@ -17,6 +18,7 @@ interface Props {
 }
 
 function PhotoGrid({
+  folderId,
   photos,
   total,
   loading,
@@ -28,20 +30,27 @@ function PhotoGrid({
   const sentinelRef = useRef<HTMLDivElement>(null)
   // 网格容器用 state 持有：它挂载 / 卸载时都要重新挂上监听
   const [grid, setGrid] = useState<HTMLDivElement | null>(null)
-  useGridReflow(grid, photos, cell, onCellChange)
+  // 仅当卡片 ID 序列变化时才触发重排测量，避免仅改星级/收藏引起全量 DOM 重排计算
+  const layoutKey = useMemo(() => photos.map((p) => p.id).join(','), [photos])
+  useGridReflow(grid, layoutKey, cell, onCellChange)
+
+  // 切换相册时滚动回顶部
+  useEffect(() => {
+    grid?.scrollTo({ top: 0 })
+  }, [folderId, grid])
 
   useEffect(() => {
     const el = sentinelRef.current
-    if (!el) return
+    if (!el || !grid) return
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) onLoadMore()
       },
-      { rootMargin: '400px' }
+      { root: grid, rootMargin: '400px' }
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [onLoadMore])
+  }, [grid, onLoadMore])
 
   if (photos.length === 0 && !loading) {
     return (
@@ -62,7 +71,16 @@ function PhotoGrid({
             key={p.id}
             className="cell"
             data-id={p.id}
+            tabIndex={0}
+            role="button"
+            aria-label={p.filename}
             onClick={() => onOpen(i)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onOpen(i)
+              }
+            }}
             onContextMenu={(e) => {
               e.preventDefault()
               void window.api.photos.showContextMenu(p.path, e.clientX, e.clientY)

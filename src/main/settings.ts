@@ -30,7 +30,7 @@ const PROXY_SCHEMES: Record<string, string> = {
 }
 
 /** 校验并规范化代理地址，转换为 PAC FindProxyForURL 指令 */
-function parseProxyForPac(
+export function parseProxyForPac(
   raw: string
 ): { directive: string; normalized: string } | { error: string } {
   const trimmed = raw.trim()
@@ -77,7 +77,7 @@ function parseProxyForPac(
 }
 
 /** 生成仅针对 OSM 瓦片域名生效的 PAC 脚本（其余域名直连，不影响高德 / ArcGIS / 本地服务） */
-function buildOsmPacDataUrl(directive: string): string {
+export function buildOsmPacDataUrl(directive: string): string {
   const pac = [
     'function FindProxyForURL(url, host) {',
     "  if (host === 'tile.openstreetmap.org' || shExpMatch(host, '*.tile.openstreetmap.org')) {",
@@ -90,7 +90,7 @@ function buildOsmPacDataUrl(directive: string): string {
 }
 
 /** 校验并合并设置字段 */
-function sanitizeSettings(raw: unknown, base: AppSettings = DEFAULT_SETTINGS): AppSettings {
+export function sanitizeSettings(raw: unknown, base: AppSettings = DEFAULT_SETTINGS): AppSettings {
   if (!raw || typeof raw !== 'object') return { ...base }
   const r = raw as Record<string, unknown>
   return {

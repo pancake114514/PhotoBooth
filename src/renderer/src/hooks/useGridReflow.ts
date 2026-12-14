@@ -95,30 +95,27 @@ function applyAnchor(grid: HTMLElement, anchor: Anchor | null): void {
 /** 每个卡片正在播放的重排动画：新一轮重排到来时先取消旧的 */
 const running = new WeakMap<HTMLElement, Animation>()
 
-/** 把卡片从旧位置（相对新位置的偏移 dx/dy、旧尺寸比例 sx/sy）平滑过渡到新位置 */
-function play(el: HTMLElement, dx: number, dy: number, sx: number, sy: number): void {
-  let from = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`
-  const prev = running.get(el)
-  if (prev && prev.playState === 'running') {
-    // 上一轮动画还没播完：从它当前的视觉位置接着走，不跳变
-    const t = getComputedStyle(el).transform
-    if (t && t !== 'none') {
-      const m = new DOMMatrixReadOnly(t)
-      from = `matrix(${m.a}, ${m.b}, ${m.c}, ${m.d}, ${m.e}, ${m.f})`
-    }
-    prev.cancel()
-  }
-  // 以左上角为原点缩放：平移量就是新旧位置之差，缩放后右、下边缘也落在旧位置
-  running.set(
-    el,
-    el.animate(
-      [
-        { transformOrigin: '0 0', transform: from },
-        { transformOrigin: '0 0', transform: 'translate(0px, 0px) scale(1, 1)' }
-      ],
-      { duration: FLIP_MS, easing: FLIP_EASING }
+interface PendingFlip {
+  el: HTMLElement
+  from: string
+  prev: Animation | undefined
+}
+
+/** 批量启动重排动画：先统一读当前视觉矩阵再统一取消并启动新动画，避免读写交错引起布局抖动 */
+function playBatch(items: PendingFlip[]): void {
+  for (const item of items) {
+    if (item.prev) item.prev.cancel()
+    running.set(
+      item.el,
+      item.el.animate(
+        [
+          { transformOrigin: '0 0', transform: item.from },
+          { transformOrigin: '0 0', transform: 'translate(0px, 0px) scale(1, 1)' }
+        ],
+        { duration: FLIP_MS, easing: FLIP_EASING }
+      )
     )
-  )
+  }
 }
 
 /**
@@ -127,14 +124,14 @@ function play(el: HTMLElement, dx: number, dy: number, sx: number, sy: number): 
  * 2. Ctrl + 滚轮缩放卡片边长；
  * 3. 每次重排后，位置或尺寸变了的卡片从原位置平滑过渡到新位置。
  *
- * @param grid    网格容器（.grid）；未渲染时传 null
- * @param photos  照片列表：引用变化即视为可能发生重排
- * @param cell    卡片最小边长（px）
+ * @param grid       网格容器（.grid）；未渲染时传 null
+ * @param layoutKey  照片排列签名（如 ID 序列）：变化时触发重排计算，忽略仅改星级/收藏的引用更新
+ * @param cell       卡片最小边长（px）
  * @param onCellChange  缩放后的新边长
  */
 export function useGridReflow(
   grid: HTMLElement | null,
-  photos: unknown,
+  layoutKey: string,
   cell: number,
   onCellChange: (cell: number) => void
 ): void {
@@ -166,9 +163,10 @@ export function useGridReflow(
       const margin = viewH * 0.5
       const near = (r: Rect, s: number): boolean =>
         r.t + r.h > s - margin && r.t < s + viewH + margin
+      const pending: PendingFlip[] = []
       for (const [id, { el: node, rect: n }] of next) {
         const o = prev.get(id)?.rect
-        if (!o) continue // 新出现的卡片没有旧位置，直接就位
+        if (!o || n.w <= 0 || n.h <= 0) continue // 新出现的卡片或折叠零尺寸不做动画
         const dx = o.l - n.l
         const dy = o.t - prevScroll - (n.t - scroll)
         const sx = o.w / n.w
@@ -183,8 +181,20 @@ export function useGridReflow(
         }
         // 只动视口附近的卡片，屏幕外的重排不可见，省掉开销
         if (!near(o, prevScroll) && !near(n, scroll)) continue
-        play(node, dx, dy, sx, sy)
+        let from = `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`
+        const prevAnim = running.get(node)
+        const activePrev = prevAnim && prevAnim.playState === 'running' ? prevAnim : undefined
+        if (activePrev) {
+          // 上一轮动画还没播完：批量读阶段先取当前视觉矩阵，避免读写交错
+          const t = getComputedStyle(node).transform
+          if (t && t !== 'none') {
+            const m = new DOMMatrixReadOnly(t)
+            from = `matrix(${m.a}, ${m.b}, ${m.c}, ${m.d}, ${m.e}, ${m.f})`
+          }
+        }
+        pending.push({ el: node, from, prev: activePrev })
       }
+      if (pending.length > 0) playBatch(pending)
     }
 
     posRef.current = next
@@ -218,10 +228,10 @@ export function useGridReflow(
     frozenRef.current = false
   }, [grid])
 
-  // 列表或卡片边长变化：React 已把新布局写进 DOM，这里补上动画
+  // 列表排列或卡片边长变化：React 已把新布局写进 DOM，这里补上动画
   useLayoutEffect(() => {
     if (grid) commit(grid)
-  }, [grid, photos, cell, commit])
+  }, [grid, layoutKey, cell, commit])
 
   useEffect(() => {
     cellRef.current = cell
@@ -254,6 +264,7 @@ export function useGridReflow(
         clearTimeout(timerRef.current)
         timerRef.current = null
       }
+      grid.style.gridTemplateColumns = ''
       frozenRef.current = false
     }
   }, [grid, settle])

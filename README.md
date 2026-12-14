@@ -12,7 +12,7 @@
 - **EXIF 信息**：拍摄时间、设备（厂商 / 型号）、镜头、焦距、光圈、快门、ISO、尺寸、文件大小、完整路径
 - **星级与收藏**：大图预览中设置 0-5 星与收藏，网格角标展示；数据存 SQLite 外置库，重新扫描不丢失；评分乐观更新，写入失败自动回滚并提示
 - **过滤排序**：按收藏 / 星级过滤，按拍摄时间 / 文件名排序
-- **搜索**：按文件名 / 路径关键字模糊搜索（防抖输入，网格与地图视图均生效）
+- **搜索**：按文件名关键字模糊搜索（防抖输入，网格与地图视图均生效）
 - **状态记忆**：窗口尺寸 / 位置与最大化状态、侧边栏折叠、当前视图与过滤 / 排序条件自动持久化，重启后恢复
 - **地图视图**（iOS 相册式）：
   - 照片位置以圆形缩略图 marker 展示，密集时自动聚簇
@@ -42,7 +42,7 @@
 ## 快速开始
 
 ```bash
-# 安装依赖（国内网络建议配置 Electron 镜像，见 .npmrc）
+# 安装依赖（国内网络可自行配置环境变量 ELECTRON_MIRROR 与 ELECTRON_BUILDER_BINARIES_MIRROR）
 npm install
 
 # 开发模式（热更新）
@@ -54,9 +54,12 @@ npm run typecheck
 # Lint 检查
 npm run lint
 
+# 单元测试
+npm test
+
 # 打包各平台安装包
 npm run build:win      # Windows NSIS 安装包
-npm run build:mac      # macOS DMG（x64 + arm64）
+npm run build:mac      # macOS DMG（按当前架构构建，CI 分别构建 x64 与 arm64）
 npm run build:linux    # Linux AppImage + deb
 ```
 

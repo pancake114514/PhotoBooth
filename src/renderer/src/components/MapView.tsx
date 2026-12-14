@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, TileLayer, useMap } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -73,6 +73,20 @@ interface MapViewProps {
   onOpenPhoto: (photo: Photo) => void
 }
 
+/** 监听地图容器尺寸变化（如拖拽/收起侧边栏），及时通知 Leaflet 重新计算视口并加载瓦片 */
+function MapResizeObserver(): null {
+  const map = useMap()
+  useEffect(() => {
+    const container = map.getContainer()
+    const ro = new ResizeObserver(() => {
+      map.invalidateSize({ animate: false })
+    })
+    ro.observe(container)
+    return () => ro.disconnect()
+  }, [map])
+  return null
+}
+
 /** 聚簇图层：缩略图 marker + markercluster 聚合 + 自适应视野 */
 function ClusterLayer({
   photos,
@@ -85,14 +99,33 @@ function ClusterLayer({
 }): React.JSX.Element | null {
   const map = useMap()
   const onOpenRef = useRef(onOpenPhoto)
-  // 记录上次 fitBounds 对应的照片集合，用于区分「照片变化」与「仅切换底图」
-  const fittedPhotosRef = useRef<Photo[] | null>(null)
+  const photosRef = useRef(photos)
+  const photosByIdRef = useRef(new Map<number, Photo>())
+  // 记录上次 fitBounds 对应的位置签名，区分「照片集合/坐标变化」与「仅改星级/收藏或切换底图」
+  const fittedKeyRef = useRef<string | null>(null)
+
   useEffect(() => {
     onOpenRef.current = onOpenPhoto
   }, [onOpenPhoto])
 
   useEffect(() => {
-    if (photos.length === 0) return
+    photosRef.current = photos
+    const byId = new Map<number, Photo>()
+    for (const p of photos) byId.set(p.id, p)
+    photosByIdRef.current = byId
+  }, [photos])
+
+  const layoutKey = useMemo(
+    () => photos.map((p) => `${p.id}:${p.gpsLat}:${p.gpsLng}:${p.thumbPath ?? ''}`).join('|'),
+    [photos]
+  )
+
+  useEffect(() => {
+    const list = photosRef.current
+    if (list.length === 0) {
+      fittedKeyRef.current = null
+      return
+    }
 
     const layer = L.markerClusterGroup({
       chunkedLoading: true,
@@ -101,7 +134,7 @@ function ClusterLayer({
     })
     const coords: [number, number][] = []
 
-    for (const p of photos) {
+    for (const p of list) {
       const pos = toMapCoords(p, basemap.gcj02)
       coords.push(pos)
       const iconUrl = p.thumbPath ? window.api.thumbUrl(p.thumbPath) : window.api.photoUrl(p.path)
@@ -116,23 +149,23 @@ function ClusterLayer({
         iconAnchor: [22, 22]
       })
       const marker = L.marker(pos, { icon, title: p.filename })
-      marker.on('click', () => onOpenRef.current(p))
+      const photoId = p.id
+      marker.on('click', () => onOpenRef.current(photosByIdRef.current.get(photoId) ?? p))
       layer.addLayer(marker)
     }
 
     map.addLayer(layer)
 
-    // 仅在照片集合变化时自适应视野；切换底图（basemap）只重建 marker，
-    // 保持当前的缩放比例与中心位置
-    if (fittedPhotosRef.current !== photos) {
-      fittedPhotosRef.current = photos
+    // 仅在照片集合/坐标变化时自适应视野；改星级/收藏或切换底图时保持当前缩放与中心
+    if (fittedKeyRef.current !== layoutKey) {
+      fittedKeyRef.current = layoutKey
       map.fitBounds(L.latLngBounds(coords), { padding: [48, 48], maxZoom: 15 })
     }
 
     return () => {
       map.removeLayer(layer)
     }
-  }, [photos, basemap, map])
+  }, [layoutKey, basemap, map])
 
   return null
 }
@@ -160,6 +193,7 @@ function MapView({
           subdomains={basemap.subdomains}
           attribution={basemap.attribution}
         />
+        <MapResizeObserver />
         <ClusterLayer photos={photos} basemap={basemap} onOpenPhoto={onOpenPhoto} />
       </MapContainer>
       <div className="basemap-switch">
