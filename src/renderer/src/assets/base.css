@@ -1,21 +1,46 @@
 :root {
-  --ev-c-black: #1b1b1f;
-  --ev-c-black-soft: #222222;
-  --ev-c-black-mute: #282828;
+  color-scheme: dark;
 
-  --ev-c-gray-1: #515c67;
-  --ev-c-gray-2: #414853;
-  --ev-c-gray-3: #32363f;
+  /* ---------- 颜色 ----------
+     中性灰阶：界面本身不带颜色，照片是屏幕上唯一的色彩来源。
+     强调色只用于选中、焦点和进度，不做大面积装饰。 */
+  --bg-app: #0c0c0d;
+  --bg-sidebar: #121213;
+  --bg-surface: #1a1a1c;
+  --bg-surface-2: #262628;
+  --bg-active: #2a2a2d;
+  --bg-elevated: #2c2c2f;
 
-  --ev-c-text-1: rgba(255, 255, 245, 0.86);
-  --ev-c-text-2: rgba(235, 235, 245, 0.6);
-  --ev-c-text-3: rgba(235, 235, 245, 0.38);
-}
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.12);
 
-:root {
-  --color-background: var(--ev-c-black);
+  --text-1: rgba(255, 255, 255, 0.93);
+  --text-2: rgba(255, 255, 255, 0.62);
+  --text-3: rgba(255, 255, 255, 0.46);
 
-  --color-text: var(--ev-c-text-1);
+  --accent: #2997ff;
+  --accent-soft: rgba(41, 151, 255, 0.16);
+  --fav: #ff453a;
+  --star: #ffd60a;
+
+  /* ---------- 形状 ----------
+     按钮和控件统一用胶囊大圆角；缩略图保持小圆角，让照片尽量占满画面。 */
+  --radius-pill: 999px;
+  --radius-item: 10px;
+  --radius-cell: 4px;
+
+  /* ---------- 尺寸 ---------- */
+  --ctrl-h: 30px;
+  /* 排序下拉与"重新扫描"按钮共用宽度：两者右对齐、宽度一致 */
+  --pill-w: 114px;
+  --header-h: 52px;
+  --toolbar-h: 92px;
+  --cell: 132px;
+  --grid-gap: 4px;
+
+  --font:
+    'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont,
+    'PingFang SC', 'Microsoft YaHei UI', sans-serif;
 }
 
 *,
@@ -30,27 +55,20 @@ ul {
   list-style: none;
 }
 
+html,
 body {
-  min-height: 100vh;
-  color: var(--color-text);
-  background: var(--color-background);
-  line-height: 1.6;
+  height: 100%;
+}
+
+body {
+  color: var(--text-1);
+  background: var(--bg-app);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.5;
   /* 禁止拖动鼠标选中界面元素（桌面应用行为） */
   user-select: none;
   -webkit-user-select: none;
-  font-family:
-    Inter,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    Oxygen,
-    Ubuntu,
-    Cantarell,
-    'Fira Sans',
-    'Droid Sans',
-    'Helvetica Neue',
-    sans-serif;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -61,4 +79,29 @@ input,
 textarea {
   user-select: text;
   -webkit-user-select: text;
+}
+
+/* 键盘导航焦点环：只在键盘操作时出现 */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 细滚动条，融进暗色背景 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+  border: 3px solid transparent;
+  background-clip: content-box;
 }

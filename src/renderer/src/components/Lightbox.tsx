@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Photo } from '../../../shared/types'
 import LightboxSidePanel from './LightboxSidePanel'
+import Icon from './Icons'
 
 interface Props {
   photos: Photo[]
@@ -442,17 +443,17 @@ function Lightbox({
           }}
         />
         <button
-          className="lb-close"
+          className="lb-round lb-close"
           title="关闭预览 (Esc)"
           onClick={(e) => {
             e.stopPropagation()
             handleClose()
           }}
         >
-          ×
+          <Icon name="x" size={18} />
         </button>
         <button
-          className="lb-nav lb-prev"
+          className="lb-round lb-nav lb-prev"
           title="上一张 (←)"
           disabled={index <= 0}
           onClick={(e) => {
@@ -460,10 +461,10 @@ function Lightbox({
             prev()
           }}
         >
-          ‹
+          <Icon name="chevronLeft" size={20} />
         </button>
         <button
-          className="lb-nav lb-next"
+          className="lb-round lb-nav lb-next"
           title={noMoreNext ? '已是最后一张' : '下一张 (→)'}
           disabled={noMoreNext}
           onClick={(e) => {
@@ -471,7 +472,7 @@ function Lightbox({
             next()
           }}
         >
-          ›
+          <Icon name="chevronRight" size={20} />
         </button>
 
         {/* 底部工具栏 */}
@@ -482,7 +483,7 @@ function Lightbox({
             disabled={index <= 0}
             onClick={() => prev()}
           >
-            ‹
+            <Icon name="chevronLeft" size={17} />
           </button>
           <button
             className="lb-tool-btn"
@@ -490,7 +491,7 @@ function Lightbox({
             disabled={noMoreNext}
             onClick={() => next()}
           >
-            ›
+            <Icon name="chevronRight" size={17} />
           </button>
           <span className="lb-tool-sep" />
           <button
@@ -498,7 +499,7 @@ function Lightbox({
             title={slideshow ? '停止幻灯片' : '开始幻灯片播放'}
             onClick={() => setSlideshow((s) => !s)}
           >
-            {slideshow ? '❚❚' : '▶'}
+            <Icon name={slideshow ? 'pause' : 'play'} size={16} filled />
           </button>
           <span className="lb-tool-sep" />
           <button
@@ -512,7 +513,7 @@ function Lightbox({
               }
             }}
           >
-            ⊡
+            <Icon name="fit" size={16} />
           </button>
           <button
             className={`lb-tool-btn${fitMode === 'actual' ? ' on' : ''}`}
@@ -532,7 +533,7 @@ function Lightbox({
             title={isFullscreen ? '退出全屏' : '全屏 (双击)'}
             onClick={() => void toggleFullscreen()}
           >
-            {isFullscreen ? '⤢' : '⛶'}
+            <Icon name={isFullscreen ? 'fullscreenExit' : 'fullscreen'} size={16} />
           </button>
         </div>
 

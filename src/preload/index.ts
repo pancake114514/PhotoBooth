@@ -1,6 +1,5 @@
 import './global.d.ts'
 import { contextBridge, ipcRenderer } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
 import type { Api } from '../shared/types'
 
 const api: Api = {
@@ -36,17 +35,15 @@ const api: Api = {
   }
 }
 
-// Use `contextBridge` APIs to expose Electron APIs to
-// renderer only if context isolation is enabled, otherwise
-// just add to the DOM global.
+// 通过 contextBridge 暴露 API（未开启上下文隔离时直接挂到 window）。
+// 注意：渲染进程沙箱（sandbox: true）下的预加载脚本只能 require('electron')，
+// 不能加载 node_modules 里的包，所以这里不引入 @electron-toolkit/preload。
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
     contextBridge.exposeInMainWorld('api', api)
   } catch (error) {
     console.error(error)
   }
 } else {
-  window.electron = electronAPI
   window.api = api
 }

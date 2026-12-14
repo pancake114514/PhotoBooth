@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { Photo } from '../../../shared/types'
 import { formatDate } from '../utils/format'
+import Icon from './Icons'
 
 interface Props {
   photos: Photo[]
@@ -59,12 +60,13 @@ function PhotoGrid({ photos, total, loading, onLoadMore, onOpen }: Props): React
             <div className="cell-badges">
               {p.favorite === 1 && (
                 <span className="badge badge-fav" title="已收藏">
-                  ♥
+                  <Icon name="heart" size={12} filled />
                 </span>
               )}
               {p.rating > 0 && (
                 <span className="badge badge-rating" title={`${p.rating} 星`}>
-                  {'★'.repeat(p.rating)}
+                  <Icon name="star" size={12} filled />
+                  {p.rating}
                 </span>
               )}
             </div>

@@ -7,8 +7,13 @@ import { registerSchemes, registerProtocols } from './protocols'
 import { closeDb, initDb } from './db'
 import { initThumbs } from './thumbs'
 import { registerIpc } from './ipc'
+import { LAYOUT } from '../shared/types'
 
 registerSchemes()
+
+// 窗口最小尺寸：侧边栏拉到最宽时，主区仍能完整放下工具栏控件行（不压缩、不裁切）
+const MIN_WIDTH = LAYOUT.sidebarMax + LAYOUT.separator + LAYOUT.mainMin
+const MIN_HEIGHT = 480
 
 // 高德/卫星瓦片服务器对 TLS 1.3 握手存在兼容性问题（ERR_CONNECTION_CLOSED），
 // 强制使用 TLS 1.2 以绕过握手失败。
@@ -57,13 +62,12 @@ function saveWindowState(win: BrowserWindow): void {
 function createWindow(): void {
   const saved = loadWindowState()
   const mainWindow = new BrowserWindow({
-    width: saved?.width ?? 1280,
-    height: saved?.height ?? 800,
+    width: Math.max(saved?.width ?? 1280, MIN_WIDTH),
+    height: Math.max(saved?.height ?? 800, MIN_HEIGHT),
     x: saved?.x,
     y: saved?.y,
-    // 最小宽度：收起侧边栏(40) + 分隔条(6) + 主区容纳 3 列缩略图(3×160 + 2×12 gap + 2×16 padding + 滚动条≈15 = 551)
-    // 同时不小于展开侧边栏(200) + 主区 Panel minSize(400) 之和 606
-    minWidth: 610,
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),

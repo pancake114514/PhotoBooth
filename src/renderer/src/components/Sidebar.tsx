@@ -1,4 +1,5 @@
 import type { Folder, ScanProgress } from '../../../shared/types'
+import Icon from './Icons'
 
 interface Props {
   folders: Folder[]
@@ -26,7 +27,7 @@ function Sidebar({
   if (collapsed) {
     return (
       <aside className="sidebar sidebar-collapsed" title="展开相册" onClick={onExpand}>
-        <span className="sidebar-toggle-icon">»</span>
+        <Icon name="chevronRight" size={18} />
       </aside>
     )
   }
@@ -35,24 +36,26 @@ function Sidebar({
     <aside className="sidebar">
       <div className="sidebar-header">
         <span className="sidebar-title">相册</span>
-        <div className="sidebar-actions">
-          <button className="btn-icon" title="添加文件夹" onClick={onAdd}>
-            ＋
-          </button>
-        </div>
+        <button className="btn-icon" title="添加文件夹" onClick={onAdd}>
+          <Icon name="plus" size={17} />
+        </button>
       </div>
       <ul className="folder-list">
         {folders.length === 0 && (
           <li className="folder-empty">
             <p>还没有照片文件夹</p>
             <button className="btn" onClick={onAdd}>
+              <Icon name="plus" size={15} />
               添加第一个文件夹
             </button>
           </li>
         )}
         {folders.map((f) => {
           const scan = scanMap[f.id]
-          const scanning = scan && (scan.phase === 'walking' || scan.phase === 'processing')
+          const scanning = scan != null && (scan.phase === 'walking' || scan.phase === 'processing')
+          // 扫描中且已知总数时显示进度条和百分比；此时不显示"移除"按钮（让位给取消扫描）
+          const percent =
+            scanning && scan.total > 0 ? Math.round((scan.done / scan.total) * 100) : null
           return (
             <li
               key={f.id}
@@ -63,12 +66,21 @@ function Sidebar({
                 void window.api.folders.showContextMenu(f.path, e.clientX, e.clientY)
               }}
             >
-              <div className="folder-name">{f.name}</div>
-              <div className="folder-meta">
-                <span>{f.photoCount} 张</span>
-                {scanning && scan.total > 0 && (
-                  <span className="folder-scan">
-                    {Math.round((scan.done / scan.total) * 100)}%
+              <span className="folder-ic">
+                <Icon name="folder" size={17} />
+              </span>
+              <span className="folder-text">
+                <span className="folder-name">{f.name}</span>
+                {percent != null && (
+                  <span className="folder-progress">
+                    <span style={{ width: `${percent}%` }} />
+                  </span>
+                )}
+              </span>
+              <span className="folder-meta">
+                {percent != null ? (
+                  <>
+                    {percent}%
                     <button
                       className="btn-icon folder-cancel"
                       title="取消扫描"
@@ -77,21 +89,25 @@ function Sidebar({
                         onCancelScan(f.id)
                       }}
                     >
-                      ×
+                      <Icon name="x" size={12} />
                     </button>
-                  </span>
+                  </>
+                ) : (
+                  <span className="folder-count">{f.photoCount} 张</span>
                 )}
-              </div>
-              <button
-                className="btn-icon folder-remove"
-                title="移除文件夹"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onRemove(f.id)
-                }}
-              >
-                ×
-              </button>
+              </span>
+              {percent == null && (
+                <button
+                  className="btn-icon folder-remove"
+                  title="移除文件夹"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRemove(f.id)
+                  }}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              )}
             </li>
           )
         })}

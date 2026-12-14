@@ -1,12 +1,15 @@
 import { useState } from 'react'
+import Icon from './Icons'
 
 interface Props {
   value: number
   onChange: (value: number) => void
+  /** 图标尺寸（像素） */
+  size?: number
 }
 
 /** 星级控件：点击第 i 颗设为 i 星；点击当前星级清除 */
-function RatingStars({ value, onChange }: Props): React.JSX.Element {
+function RatingStars({ value, onChange, size = 18 }: Props): React.JSX.Element {
   const [hover, setHover] = useState(0)
   return (
     <div className="stars" onMouseLeave={() => setHover(0)} role="radiogroup" aria-label="星级">
@@ -19,7 +22,7 @@ function RatingStars({ value, onChange }: Props): React.JSX.Element {
           onClick={() => onChange(value === i ? 0 : i)}
           onMouseEnter={() => setHover(i)}
         >
-          ★
+          <Icon name="star" size={size} filled />
         </button>
       ))}
     </div>

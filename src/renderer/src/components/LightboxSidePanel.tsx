@@ -1,5 +1,6 @@
 import { formatBytes, formatDateTime } from '../utils/format'
 import RatingStars from './RatingStars'
+import Icon from './Icons'
 import type { Photo } from '../../../shared/types'
 
 interface Props {
@@ -35,8 +36,17 @@ function LightboxSidePanel({
 
   if (!sideOpen) {
     return (
-      <button className="btn side-toggle" title="展开信息栏 (Tab)" onClick={onToggleSide}>
-        信息 ◄
+      <button
+        className="side-toggle"
+        title="展开信息栏 (Tab)"
+        onClick={(e) => {
+          // 阻止冒泡：否则会被大图根节点的"点击背景关闭"处理
+          e.stopPropagation()
+          onToggleSide()
+        }}
+      >
+        <Icon name="panel" size={15} />
+        信息
       </button>
     )
   }
@@ -48,7 +58,7 @@ function LightboxSidePanel({
           {photo.filename}
         </span>
         <button className="btn-icon side-collapse" title="收起信息栏 (Tab)" onClick={onToggleSide}>
-          »
+          <Icon name="panel" size={16} />
         </button>
       </div>
       <div className="lightbox-actions">
@@ -57,7 +67,7 @@ function LightboxSidePanel({
           title={photo.favorite === 1 ? '取消收藏' : '收藏'}
           onClick={() => onSetFavorite(photo, photo.favorite === 1 ? false : true)}
         >
-          {photo.favorite === 1 ? '♥' : '♡'}
+          <Icon name="heart" size={19} filled />
         </button>
         <RatingStars value={photo.rating} onChange={(v) => onSetRating(photo, v)} />
       </div>

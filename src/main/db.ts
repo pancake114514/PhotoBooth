@@ -141,8 +141,14 @@ function buildFilterWhere(
   if (opts.filter === 'favorite') {
     where.push('favorite = 1')
   } else if (opts.filter === 'rated') {
-    where.push('rating >= ?')
-    params.push(opts.minRating ?? 1)
+    if (opts.exactRating != null) {
+      // 精确星级：只显示恰好该星数的照片
+      where.push('rating = ?')
+      params.push(opts.exactRating)
+    } else {
+      where.push('rating >= ?')
+      params.push(opts.minRating ?? 1)
+    }
   }
   pushSearchClause(where, params, opts.search)
   return { whereSql: where.join(' AND '), params }

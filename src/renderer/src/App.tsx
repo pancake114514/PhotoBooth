@@ -1,26 +1,41 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
-import type { Folder, Photo, PhotoListOptions, ScanProgress, SortBy } from '../../shared/types'
+import {
+  LAYOUT,
+  type Folder,
+  type Photo,
+  type PhotoListOptions,
+  type ScanProgress,
+  type SortBy
+} from '../../shared/types'
 import Sidebar from './components/Sidebar'
 import PhotoGrid from './components/PhotoGrid'
 import MapView from './components/MapView'
 import Lightbox from './components/Lightbox'
+import Icon from './components/Icons'
+import RatingStars from './components/RatingStars'
+import Dropdown, { type MenuOption } from './components/Dropdown'
 
 const PAGE_SIZE = 120
 
-interface FilterOption {
-  id: string
-  label: string
-  filter?: 'all' | 'favorite' | 'rated'
-  minRating?: number
-}
+/** 相册基础过滤：全部 / 仅收藏（与星级筛选互斥） */
+type BaseFilter = 'all' | 'favorite'
 
-const FILTERS: FilterOption[] = [
-  { id: 'all', label: '全部', filter: 'all' },
-  { id: 'favorite', label: '♥ 收藏', filter: 'favorite' },
-  { id: 'rated1', label: '★ ≥ 1', filter: 'rated', minRating: 1 },
-  { id: 'rated3', label: '★★★ ≥ 3', filter: 'rated', minRating: 3 },
-  { id: 'rated4', label: '★★★★ ≥ 4', filter: 'rated', minRating: 4 }
+/** "大于 N 星"下拉选项；null 表示不限 */
+const GT_OPTIONS: MenuOption<number | null>[] = [
+  { value: null, label: '不限' },
+  { value: 0, label: '大于 0 星' },
+  { value: 1, label: '大于 1 星' },
+  { value: 2, label: '大于 2 星' },
+  { value: 3, label: '大于 3 星' },
+  { value: 4, label: '大于 4 星' }
+]
+
+/** 排序下拉选项 */
+const SORT_OPTIONS: MenuOption<SortBy>[] = [
+  { value: 'taken_desc', label: '最新优先' },
+  { value: 'taken_asc', label: '最旧优先' },
+  { value: 'filename', label: '按文件名' }
 ]
 
 type View = 'grid' | 'map'
@@ -29,7 +44,11 @@ type View = 'grid' | 'map'
 const LS_KEY = 'photobooth-ui-state'
 interface UiState {
   view?: View
-  filterId?: string
+  filter?: BaseFilter
+  /** 精确星级（0 = 未选） */
+  exactRating?: number
+  /** 大于 N 星（null = 未选） */
+  gtRating?: number | null
   sortBy?: SortBy
   sidebarCollapsed?: boolean
 }
@@ -55,8 +74,22 @@ interface LightboxState {
   index: number
 }
 
+/** 校验持久化的精确星级：0–5 的整数，非法值视为未选 */
+function clampExactRating(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(5, Math.max(0, Math.round(v))) : 0
+}
+
+/** 校验持久化的"大于 N 星"：0–4 的整数，非法值视为未选 */
+function clampGtRating(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 4 ? Math.round(v) : null
+}
+
 function App(): React.JSX.Element {
   const saved = loadUiState()
+  // 持久化的筛选条件先校验成普通变量，再交给 useState（初值里带条件表达式会让 React Compiler 误判 setter 不稳定）
+  const savedFilter: BaseFilter = saved.filter === 'favorite' ? 'favorite' : 'all'
+  const savedExact = clampExactRating(saved.exactRating)
+  const savedGt = clampGtRating(saved.gtRating)
   const [folders, setFolders] = useState<Folder[]>([])
   const [activeId, setActiveId] = useState<number | null>(null)
   const [view, setView] = useState<View>(saved.view ?? 'grid')
@@ -67,7 +100,9 @@ function App(): React.JSX.Element {
   const [gpsTotal, setGpsTotal] = useState(0)
   const [scanMap, setScanMap] = useState<Record<number, ScanProgress>>({})
   const [lightbox, setLightbox] = useState<LightboxState | null>(null)
-  const [filterId, setFilterId] = useState(saved.filterId ?? 'all')
+  const [filter, setFilter] = useState<BaseFilter>(savedFilter)
+  const [exactRating, setExactRating] = useState(savedExact)
+  const [gtRating, setGtRating] = useState<number | null>(savedGt)
   const [sortBy, setSortBy] = useState<SortBy>(saved.sortBy ?? 'taken_desc')
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
@@ -99,8 +134,14 @@ function App(): React.JSX.Element {
     saveUiState({ view })
   }, [view])
   useEffect(() => {
-    saveUiState({ filterId })
-  }, [filterId])
+    saveUiState({ filter })
+  }, [filter])
+  useEffect(() => {
+    saveUiState({ exactRating })
+  }, [exactRating])
+  useEffect(() => {
+    saveUiState({ gtRating })
+  }, [gtRating])
   useEffect(() => {
     saveUiState({ sortBy })
   }, [sortBy])
@@ -125,9 +166,12 @@ function App(): React.JSX.Element {
   }, [view])
 
   const opts = useMemo<PhotoListOptions>(() => {
-    const f = FILTERS.find((x) => x.id === filterId) ?? FILTERS[0]
-    return { filter: f.filter, minRating: f.minRating, sortBy, search: search || undefined }
-  }, [filterId, sortBy, search])
+    const base: PhotoListOptions = { sortBy, search: search || undefined }
+    // 星级筛选优先：点了几颗星就只看该星数；否则看"大于 N 星"下拉；都没有则用基础过滤
+    if (exactRating > 0) return { ...base, filter: 'rated', exactRating }
+    if (gtRating != null) return { ...base, filter: 'rated', minRating: gtRating + 1 }
+    return { ...base, filter }
+  }, [filter, exactRating, gtRating, sortBy, search])
   const optsRef = useRef(opts)
   useEffect(() => {
     optsRef.current = opts
@@ -181,7 +225,7 @@ function App(): React.JSX.Element {
       }
     }, 0)
     return () => clearTimeout(timer)
-  }, [activeId, filterId, sortBy, search, view, loadPage, loadGps])
+  }, [activeId, opts, view, loadPage, loadGps])
 
   // 订阅扫描进度
   useEffect(() => {
@@ -229,7 +273,9 @@ function App(): React.JSX.Element {
   const matchesFilter = useCallback((p: Photo): boolean => {
     const o = optsRef.current
     if (o.filter === 'favorite') return p.favorite === 1
-    if (o.filter === 'rated') return p.rating >= (o.minRating ?? 1)
+    if (o.filter === 'rated') {
+      return o.exactRating != null ? p.rating === o.exactRating : p.rating >= (o.minRating ?? 1)
+    }
     return true
   }, [])
 
@@ -262,6 +308,25 @@ function App(): React.JSX.Element {
     })
   }
 
+  // ---------- 过滤：基础（全部 / 收藏）与星级筛选互斥 ----------
+  const selectBase = (f: BaseFilter): void => {
+    setLightbox(null)
+    setFilter(f)
+    setExactRating(0)
+    setGtRating(null)
+  }
+  /** 点第 N 颗星只显示 N 星照片；再点一次（传入 0）取消 */
+  const selectExact = (n: number): void => {
+    setLightbox(null)
+    setExactRating(n)
+    setGtRating(null)
+  }
+  const selectGt = (n: number | null): void => {
+    setLightbox(null)
+    setGtRating(n)
+    setExactRating(0)
+  }
+
   const handleAdd = async (): Promise<void> => {
     const folder = await window.api.folders.add()
     if (folder) {
@@ -291,6 +356,7 @@ function App(): React.JSX.Element {
   const activeScan = activeId != null ? scanMap[activeId] : undefined
   const isScanning =
     activeScan != null && (activeScan.phase === 'walking' || activeScan.phase === 'processing')
+  const ratingActive = exactRating > 0 || gtRating != null
 
   return (
     <div className="app">
@@ -298,10 +364,12 @@ function App(): React.JSX.Element {
         <Panel
           id="sidebar"
           collapsible
-          collapsedSize={40}
-          minSize={200}
-          maxSize={400}
-          defaultSize={200}
+          collapsedSize={LAYOUT.sidebarCollapsed}
+          minSize={LAYOUT.sidebarMin}
+          maxSize={LAYOUT.sidebarMax}
+          defaultSize={LAYOUT.sidebarDefault}
+          // 窗口缩放时保持像素宽度不变，只有拖动分隔条才改变宽度
+          groupResizeBehavior="preserve-pixel-size"
           panelRef={sidebarPanelRef}
           onResize={(size) => {
             setSidebarCollapsed(size.inPixels < 100)
@@ -320,90 +388,123 @@ function App(): React.JSX.Element {
           />
         </Panel>
         <Separator className="sidebar-separator" />
-        <Panel id="main" minSize={400}>
+        <Panel id="main" minSize={LAYOUT.mainMin}>
           <main className="main">
             <header className="toolbar">
-              <h1>{activeFolder ? activeFolder.name : '照片'}</h1>
-              <div className="toolbar-controls">
-                <div className="view-switch">
+              <div className="toolbar-row">
+                <div className="title-block">
+                  <h1>{activeFolder ? activeFolder.name : '照片'}</h1>
+                  <span className="title-sub">
+                    {isScanning && activeScan
+                      ? activeScan.phase === 'walking'
+                        ? '正在扫描…'
+                        : `扫描中 ${activeScan.done} / ${activeScan.total}`
+                      : `${view === 'map' ? gpsTotal : total} 张`}
+                  </span>
+                </div>
+                {activeFolder &&
+                  (isScanning ? (
+                    <button className="btn" onClick={() => handleCancelScan(activeFolder.id)}>
+                      取消扫描
+                    </button>
+                  ) : (
+                    <button className="btn" onClick={() => handleRescan(activeFolder.id)}>
+                      <Icon name="refresh" size={15} />
+                      重新扫描
+                    </button>
+                  ))}
+              </div>
+              <div className="toolbar-row toolbar-controls">
+                <div className="seg" role="tablist" aria-label="视图">
                   <button
+                    type="button"
+                    role="tab"
+                    aria-selected={view === 'grid'}
                     className={view === 'grid' ? 'on' : ''}
                     onClick={() => setView('grid')}
                     title="照片网格"
                   >
+                    <Icon name="grid" size={15} />
                     照片
                   </button>
                   <button
+                    type="button"
+                    role="tab"
+                    aria-selected={view === 'map'}
                     className={view === 'map' ? 'on' : ''}
                     onClick={() => setView('map')}
                     title="地图视图"
                   >
+                    <Icon name="map" size={15} />
                     地图
                   </button>
                 </div>
-                <input
-                  className="btn search-input"
-                  type="text"
-                  placeholder="搜索文件名…"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                />
-                <select
-                  className="btn select"
-                  value={filterId}
-                  onChange={(e) => {
-                    setLightbox(null)
-                    setFilterId(e.target.value)
-                  }}
-                  title="过滤"
-                >
-                  {FILTERS.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="btn select"
-                  value={sortBy}
-                  disabled={view !== 'grid'}
-                  onChange={(e) => {
-                    setLightbox(null)
-                    setSortBy(e.target.value as SortBy)
-                  }}
-                  title={view === 'grid' ? '排序' : '排序仅对照片网格生效'}
-                >
-                  <option value="taken_desc">最新优先</option>
-                  <option value="taken_asc">最旧优先</option>
-                  <option value="filename">按文件名</option>
-                </select>
-              </div>
-              <div className="toolbar-info">
-                {scanNotice && <span className="scan-notice">{scanNotice.text}</span>}
-                {isScanning && activeScan && (
-                  <span className="scan-status">
-                    {activeScan.phase === 'walking'
-                      ? '正在扫描…'
-                      : `扫描中 ${activeScan.done}/${activeScan.total}`}
-                  </span>
-                )}
-                <span>{view === 'map' ? gpsTotal : total} 张</span>
-                {activeFolder && isScanning && (
-                  <button className="btn" onClick={() => handleCancelScan(activeFolder.id)}>
-                    取消扫描
-                  </button>
-                )}
-                {activeFolder && (
+                <label className="search">
+                  <Icon name="search" size={15} />
+                  <input
+                    type="text"
+                    placeholder="搜索文件名…"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                  />
+                </label>
+                <div className="chips" role="radiogroup" aria-label="过滤">
                   <button
-                    className="btn"
-                    disabled={isScanning}
-                    onClick={() => handleRescan(activeFolder.id)}
+                    type="button"
+                    role="radio"
+                    aria-checked={filter === 'all' && !ratingActive}
+                    className={`chip${filter === 'all' && !ratingActive ? ' on' : ''}`}
+                    onClick={() => selectBase('all')}
                   >
-                    重新扫描
+                    全部
                   </button>
-                )}
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={filter === 'favorite'}
+                    className={`chip${filter === 'favorite' ? ' on' : ''}`}
+                    onClick={() => selectBase('favorite')}
+                  >
+                    <Icon name="heart" size={12} filled className="ic-fav" />
+                    收藏
+                  </button>
+                </div>
+                <div
+                  className={`star-filter${ratingActive ? ' on' : ''}`}
+                  title="按星级筛选：点第 N 颗星只显示 N 星照片，再点一次取消"
+                >
+                  <RatingStars value={exactRating} onChange={selectExact} size={15} />
+                  <span className="star-filter-sep" aria-hidden="true" />
+                  <Dropdown
+                    compact
+                    className="menu-star"
+                    label="筛选星数大于 N 星的照片"
+                    options={GT_OPTIONS}
+                    value={gtRating}
+                    onChange={selectGt}
+                    active={gtRating != null}
+                    title={gtRating == null ? '筛选星数大于 N 星的照片' : `大于 ${gtRating} 星`}
+                  />
+                </div>
+                <Dropdown
+                  className="menu-sort"
+                  label={SORT_OPTIONS.find((o) => o.value === sortBy)?.label ?? '最新优先'}
+                  options={SORT_OPTIONS}
+                  value={sortBy}
+                  onChange={(v) => {
+                    setLightbox(null)
+                    setSortBy(v)
+                  }}
+                  disabled={view !== 'grid'}
+                  title={view === 'grid' ? '排序' : '排序仅对照片网格生效'}
+                />
               </div>
             </header>
+            {scanNotice && (
+              <div className="notice-toast" role="status">
+                {scanNotice.text}
+              </div>
+            )}
             {view === 'grid' ? (
               <PhotoGrid
                 photos={photos}

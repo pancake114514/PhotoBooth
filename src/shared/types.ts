@@ -1,5 +1,16 @@
 // 渲染进程与主进程共享的类型定义
 
+/** 布局尺寸（像素）。主进程用它计算窗口最小宽度，渲染进程用它约束面板 */
+export const LAYOUT = {
+  sidebarMin: 200,
+  sidebarDefault: 200,
+  sidebarMax: 400,
+  sidebarCollapsed: 40,
+  separator: 6,
+  /** 主区最小宽度：工具栏控件按自然宽度排成一行的宽度（见 main.css 的 .toolbar-controls） */
+  mainMin: 870
+} as const
+
 export interface Folder {
   id: number
   path: string
@@ -51,6 +62,9 @@ export type SortBy = 'taken_desc' | 'taken_asc' | 'filename'
 
 export interface PhotoListOptions {
   filter?: PhotoFilter
+  /** filter 为 'rated' 时：只显示恰好该星数的照片（与 minRating 互斥，优先） */
+  exactRating?: number
+  /** filter 为 'rated' 时：显示不少于该星数的照片 */
   minRating?: number
   sortBy?: SortBy
   /** 文件名/路径关键字搜索 */
