@@ -935,24 +935,11 @@
   flex-shrink: 0;
 }
 
-/* 信息栏收起后的展开按钮：放在关闭按钮左侧，两者不重叠 */
+/* 信息栏收起后的展开按钮：复用 .lb-round 样式，与右侧关闭按钮等大对齐 */
 .side-toggle {
   position: absolute;
   top: 16px;
   right: 68px;
-  height: var(--ctrl-h);
-  padding: 0 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
-  background: rgba(30, 30, 32, 0.7);
-  backdrop-filter: blur(16px);
-  color: var(--text-1);
-  font-size: 12px;
-  transition: background 0.15s ease;
-}
-
-.side-toggle:hover {
-  background: rgba(58, 58, 62, 0.85);
 }
 
 .lightbox-actions {

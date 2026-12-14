@@ -37,16 +37,17 @@ function LightboxSidePanel({
   if (!sideOpen) {
     return (
       <button
-        className="side-toggle"
+        type="button"
+        className="lb-round side-toggle"
         title="展开信息栏 (Tab)"
+        aria-label="展开信息栏"
         onClick={(e) => {
           // 阻止冒泡：否则会被大图根节点的"点击背景关闭"处理
           e.stopPropagation()
           onToggleSide()
         }}
       >
-        <Icon name="panel" size={15} />
-        信息
+        <Icon name="panel" size={18} />
       </button>
     )
   }
@@ -93,7 +94,9 @@ function LightboxSidePanel({
             {photo.focalLength != null ? `${photo.focalLength} mm` : '—'}
           </span>
           <span className="detail-label">光圈</span>
-          <span className="detail-value">{photo.fnumber != null ? `f/${photo.fnumber}` : '—'}</span>
+          <span className="detail-value">
+            {photo.fnumber != null ? `f/${photo.fnumber.toFixed(2)}` : '—'}
+          </span>
           <span className="detail-label">快门</span>
           <span className="detail-value">{photo.exposure ?? '—'}</span>
           <span className="detail-label">ISO</span>
