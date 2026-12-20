@@ -158,7 +158,9 @@ function ClusterLayer({
     for (const p of list) {
       const pos = toMapCoords(p, basemap.gcj02)
       coords.push(pos)
-      const iconUrl = p.thumbPath ? window.api.thumbUrl(p.thumbPath) : window.api.photoUrl(p.path)
+      const iconUrl = p.thumbPath
+        ? window.api.thumbUrl(p.thumbPath, p.mtime)
+        : window.api.photoUrl(p.path)
       // 用真实 DOM 节点构建标记，避免路径含单引号/特殊字符导致 CSS url() 断裂或 HTML 注入
       const markerEl = document.createElement('div')
       markerEl.className = 'photo-marker'

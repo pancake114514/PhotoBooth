@@ -660,17 +660,17 @@
   min-height: 0;
   position: relative;
   overflow-y: auto;
-  /* 拖动窗口 / 侧边栏期间列模板被冻结：放不下的卡片裁掉，不出现横向滚动条 */
+  /* 拖动窗口 / 侧边栏期间布局宽度被冻结：放不下的卡片裁掉，不出现横向滚动条 */
   overflow-x: hidden;
   /* 隐藏原生滚动条（保留全部原生滚动能力），改由右侧悬浮滚动条呈现 */
   scrollbar-width: none;
-  /* 顶部 0px 贴紧工具栏底线，左右保留与卡片间距一致的 2px 细缝，底部留白不贴死底边 */
-  padding: 0 var(--grid-gap) 16px;
-  display: grid;
-  /* 单元格最小 132px，有余量时均分拉宽：行内不留右侧空档，窗口变化时列数随之增减 */
-  grid-template-columns: repeat(auto-fill, minmax(var(--cell), 1fr));
-  gap: var(--grid-gap);
-  align-content: start;
+  /* 顶部 0px 贴紧工具栏底线，左右 2px 细缝由虚拟网格坐标对齐，底部留白不贴死底边 */
+  padding: 0 0 16px;
+}
+
+.grid-canvas {
+  position: relative;
+  width: 100%;
 }
 
 .grid::-webkit-scrollbar {
@@ -720,19 +720,19 @@
 }
 
 .cell {
-  position: relative;
-  min-width: 0;
-  height: 0;
-  /* 用 padding-bottom 撑出正方形：高度始终等于宽度（列宽已确定）。
-     aspect-ratio 推算的高度不参与 auto 行轨道计算，若缺省行高会塌陷为 0，
-     导致缩略图按 gap 间距叠在一起；改用 padding-bottom 使行高确定、行列间距恒定 */
-  padding-bottom: 100%;
+  position: absolute;
   overflow: hidden;
   border-radius: var(--radius-cell);
   background: var(--bg-surface);
   /* 卡片四周 2px 灰缝（与工具栏/侧边栏 --border 实色一致），用实色避免相邻卡片阴影叠色变亮 */
   box-shadow: 0 0 0 var(--grid-gap) var(--grid-seam);
+  contain: layout style paint;
   cursor: zoom-in;
+}
+
+.cell-placeholder {
+  cursor: default;
+  pointer-events: none;
 }
 
 .cell-img {
@@ -831,14 +831,8 @@
   opacity: 0.75;
 }
 
-.sentinel {
-  grid-column: 1 / -1;
-  height: 1px;
-}
-
 .loading,
 .end-hint {
-  grid-column: 1 / -1;
   padding: 16px 0;
   text-align: center;
   font-size: 12px;

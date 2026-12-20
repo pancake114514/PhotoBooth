@@ -3,7 +3,7 @@ import { readdir, stat } from 'fs/promises'
 import { BrowserWindow } from 'electron'
 import { IMAGE_EXTS } from './constants'
 import { parseExif } from './exif'
-import { generateThumb, getThumbsDir, removeCacheFiles } from './thumbs'
+import { generateThumb, getThumbConcurrency, getThumbsDir, removeCacheFiles } from './thumbs'
 import {
   flushScanBatch,
   getExistingRecords,
@@ -151,7 +151,7 @@ async function runScan(folderId: number, dir: string): Promise<void> {
       flushScanBatch(folderId, records, marks)
     }
 
-    await mapLimit(files, 4, async (filePath) => {
+    await mapLimit(files, getThumbConcurrency(), async (filePath) => {
       if (cancelFlags.get(folderId)) return // 取消后快速跳过剩余文件
       try {
         const st = await stat(filePath)
@@ -175,7 +175,9 @@ async function runScan(folderId: number, dir: string): Promise<void> {
         } else {
           const exif = await parseExif(filePath)
           if (cancelFlags.get(folderId)) return
-          const { thumbPath, width, height } = await generateThumb(filePath)
+          const { thumbPath, width, height } = await generateThumb(filePath, {
+            priority: 'background'
+          })
           if (cancelFlags.get(folderId)) return
           pendingRecords.push({
             folderId,

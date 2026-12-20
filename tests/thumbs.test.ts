@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   clearPreviewsCache,
   clearThumbsCache,
+  generateThumb,
   getStorageStats,
   initThumbs
 } from '../src/main/thumbs'
@@ -57,5 +58,17 @@ describe('thumbs storage stats & cache cleanup', () => {
     expect(after.thumbsCount).toBe(0)
     expect(after.previewsCount).toBe(0)
     expect(after.dbBytes).toBe(8192)
+  })
+
+  it('请求已被取消（AbortSignal）时立即跳过缩略图生成', async () => {
+    tmpDir = mkdtempSync(join(tmpdir(), 'pb-thumbs-abort-'))
+    initThumbs(tmpDir)
+    const ac = new AbortController()
+    ac.abort()
+    const res = await generateThumb(join(tmpDir, 'nonexistent.jpg'), {
+      priority: 'urgent',
+      signal: ac.signal
+    })
+    expect(res).toEqual({ thumbPath: null, width: null, height: null })
   })
 })

@@ -25,7 +25,8 @@ const api: Api = {
     showContextMenu: (path: string, x: number, y: number) =>
       ipcRenderer.invoke('photos:context-menu', path, x, y)
   },
-  thumbUrl: (thumbPath: string) => `thumbs://thumb/${thumbPath}`,
+  thumbUrl: (thumbPath: string, version?: number | null) =>
+    version != null ? `thumbs://thumb/${thumbPath}?v=${version}` : `thumbs://thumb/${thumbPath}`,
   photoUrl: (path: string) => `photo://local/?p=${encodeURIComponent(path)}`,
   copyImage: (path: string) => ipcRenderer.invoke('clipboard:copyImage', path),
   getFullscreen: () => ipcRenderer.invoke('window:getFullscreen'),

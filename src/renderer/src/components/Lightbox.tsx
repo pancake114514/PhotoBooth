@@ -9,12 +9,13 @@ import LightboxSidePanel from './LightboxSidePanel'
 import Icon from './Icons'
 
 interface Props {
-  photos: Photo[]
+  /** 按全局索引读取照片（支持稀疏随机页与密集地图列表） */
+  getPhoto: (index: number) => Photo | undefined
   index: number
-  /** 当前数据源的照片总数（网格分页场景下大于已加载 photos.length 时仍可继续加载） */
+  /** 当前数据源的照片总数 */
   total: number
-  /** 翻到已加载末尾时触发加载更多（地图等全量数据场景不传） */
-  onLoadMore?: () => void
+  /** 确保指定索引及其相邻页已加载（稀疏分页场景传入，地图全量场景不传） */
+  onEnsureIndex?: (index: number) => void
   /** 滚轮行为：翻页（Ctrl+滚轮缩放）/ 直接缩放 */
   wheelMode: LightboxWheelMode
   /** 双击行为：切换全屏 / 切换 1:1 原始尺寸 */
@@ -36,10 +37,10 @@ interface Props {
 type FitMode = 'fit' | 'actual'
 
 function Lightbox({
-  photos,
+  getPhoto,
   index,
   total,
-  onLoadMore,
+  onEnsureIndex,
   wheelMode,
   doubleClickMode,
   slideshowInterval,
@@ -51,7 +52,7 @@ function Lightbox({
   onSetRating,
   onSetFavorite
 }: Props): React.JSX.Element {
-  const photo = photos[index]
+  const photo = getPhoto(index)
   const [sideOpen, setSideOpen] = useState(initialSideOpen)
   // 大图缩放：1 = 默认浏览比例（最小值），以图片中心为原点并通过 offset 补偿鼠标缩放点，避免跳动
   const [zoom, setZoom] = useState(1)
@@ -74,8 +75,6 @@ function Lightbox({
   // 幻灯片播放
   const [slideshow, setSlideshow] = useState(false)
   const slideshowTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  // 翻到已加载分页末尾并触发加载更多后，新页到达自动前进到下一张
-  const pendingNextRef = useRef(false)
   // 全屏状态（与主进程原生全屏状态双向同步，支持 F11 / 系统全屏按钮）
   const [isFullscreen, setIsFullscreen] = useState(false)
   // Toast 提示
@@ -143,8 +142,12 @@ function Lightbox({
     setDragging(false)
   }, [])
 
+  // 预取当前照片及相邻页，保证跨页 ←/→/Home/End 瞬切
+  useEffect(() => {
+    onEnsureIndex?.(index)
+  }, [index, onEnsureIndex])
+
   const prev = useCallback(() => {
-    pendingNextRef.current = false
     if (index > 0) {
       resetView()
       onNavigate(index - 1)
@@ -152,30 +155,14 @@ function Lightbox({
   }, [index, onNavigate, resetView])
 
   const next = useCallback(() => {
-    if (index < photos.length - 1) {
-      pendingNextRef.current = false
+    if (index < total - 1) {
       resetView()
       onNavigate(index + 1)
-    } else if (onLoadMore && photos.length < total) {
-      pendingNextRef.current = true
-      onLoadMore() // 已到已加载末尾：请求下一页，新页返回后自动前进
     }
-  }, [index, photos.length, total, onNavigate, onLoadMore, resetView])
-
-  // 分页加载完成后自动前进到新页第一张
-  useEffect(() => {
-    if (!pendingNextRef.current || index >= photos.length - 1) return
-    pendingNextRef.current = false
-    const raf = requestAnimationFrame(() => {
-      resetView()
-      onNavigate(index + 1)
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [photos.length, index, onNavigate, resetView])
+  }, [index, total, onNavigate, resetView])
 
   // 跳转到第一张 / 最后一张
   const goFirst = useCallback(() => {
-    pendingNextRef.current = false
     if (index > 0) {
       resetView()
       onNavigate(0)
@@ -183,16 +170,15 @@ function Lightbox({
   }, [index, onNavigate, resetView])
 
   const goLast = useCallback(() => {
-    pendingNextRef.current = false
-    const last = photos.length - 1
+    const last = total - 1
     if (index < last) {
       resetView()
       onNavigate(last)
     }
-  }, [index, photos.length, onNavigate, resetView])
+  }, [index, total, onNavigate, resetView])
 
-  // 末尾且没有更多可加载 → 禁用下一张
-  const noMoreNext = index >= photos.length - 1 && (!onLoadMore || photos.length >= total)
+  // 已到最后一张 → 禁用下一张
+  const noMoreNext = index >= total - 1
 
   // 切换右侧 EXIF 信息栏并通知外层持久化
   const toggleSide = useCallback((): void => {
@@ -203,7 +189,6 @@ function Lightbox({
 
   // ===== 幻灯片播放 =====
   const stopSlideshow = useCallback(() => {
-    pendingNextRef.current = false
     setSlideshow(false)
   }, [])
 
@@ -212,8 +197,8 @@ function Lightbox({
     if (slideshow) {
       slideshowTimerRef.current = setInterval(() => {
         // 到最后一张时：开启循环则回到第一张，否则停止播放
-        if (index >= photos.length - 1 && (!onLoadMore || photos.length >= total)) {
-          if (slideshowLoop && photos.length > 1) {
+        if (index >= total - 1) {
+          if (slideshowLoop && total > 1) {
             goFirst()
           } else {
             stopSlideshow()
@@ -227,18 +212,7 @@ function Lightbox({
       }
     }
     return undefined
-  }, [
-    slideshow,
-    slideshowInterval,
-    slideshowLoop,
-    index,
-    photos.length,
-    total,
-    onLoadMore,
-    next,
-    goFirst,
-    stopSlideshow
-  ])
+  }, [slideshow, slideshowInterval, slideshowLoop, index, total, next, goFirst, stopSlideshow])
 
   // ===== 切换全屏 =====
   const toggleFullscreen = useCallback(async (): Promise<void> => {
@@ -499,7 +473,15 @@ function Lightbox({
     return () => cancelAnimationFrame(raf)
   }, [zoom, fitMode, imgReady, clampOffset])
 
-  if (!photo) return <></>
+  if (!photo) {
+    return (
+      <div className={`lightbox${isFullscreen ? ' fullscreen' : ''}`} onClick={handleClose}>
+        <div className="lightbox-stage">
+          <div className="loading">加载中…</div>
+        </div>
+      </div>
+    )
+  }
 
   const isPanning = zoom > 1 || overflow
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {

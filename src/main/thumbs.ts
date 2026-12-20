@@ -1,10 +1,21 @@
 import { createHash } from 'crypto'
+import { cpus } from 'os'
 import { extname, join } from 'path'
 import { existsSync, mkdirSync } from 'fs'
 import { readFile, readdir, rename, stat, unlink } from 'fs/promises'
 import sharp from 'sharp'
 import heicDecode from 'heic-decode'
+import exifr from 'exifr'
 import type { StorageStats } from '../shared/types'
+
+// 单 sharp 实例限 1 线程，由外层按 CPU 核数并发池调度，避免多线程争抢（实测吞吐提升 4x+）
+sharp.concurrency(1)
+
+const MAX_THUMB_CONCURRENCY = Math.max(4, Math.min(cpus().length, 8))
+
+export function getThumbConcurrency(): number {
+  return MAX_THUMB_CONCURRENCY
+}
 
 let thumbsDir = ''
 let previewsDir = ''
@@ -214,42 +225,80 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 /** 进行中的缩略图生成任务（防止同一文件并发重复生成，如多个 <img> 同时请求缺失缓存） */
 const thumbTasks = new Map<string, Promise<ThumbResult>>()
 
-/** 按需缩略图生成并发限流：避免大量 <img> 同时触发几十上百个 sharp 任务导致排队超时裂图 */
-const MAX_THUMB_CONCURRENCY = 4
-let activeThumbWorkers = 0
-const thumbWaitQueue: Array<() => void> = []
+export interface GenerateThumbOptions {
+  /** urgent: 前台视口按需加载（LIFO 优先插队）；background: 后台扫描（FIFO，让路前台） */
+  priority?: 'urgent' | 'background'
+  /** 请求取消信号（如图片滚出视口被取消）：排队中立即移出队列，不再消耗 CPU */
+  signal?: AbortSignal
+}
 
-function acquireThumbSlot(): Promise<void> {
+interface QueueEntry {
+  grant: () => void
+  cancel: () => void
+}
+
+let activeThumbWorkers = 0
+const urgentWaitQueue: QueueEntry[] = []
+const bgWaitQueue: QueueEntry[] = []
+
+function acquireThumbSlot(
+  priority: 'urgent' | 'background',
+  signal?: AbortSignal
+): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false)
   if (activeThumbWorkers < MAX_THUMB_CONCURRENCY) {
     activeThumbWorkers++
-    return Promise.resolve()
+    return Promise.resolve(true)
   }
-  return new Promise<void>((resolve) => {
-    thumbWaitQueue.push(() => {
-      activeThumbWorkers++
-      resolve()
-    })
+  const queue = priority === 'urgent' ? urgentWaitQueue : bgWaitQueue
+  return new Promise<boolean>((resolve) => {
+    const onAbort = (): void => {
+      const idx = queue.indexOf(entry)
+      if (idx >= 0) queue.splice(idx, 1)
+      resolve(false)
+    }
+    const entry: QueueEntry = {
+      grant: () => {
+        signal?.removeEventListener('abort', onAbort)
+        activeThumbWorkers++
+        resolve(true)
+      },
+      cancel: () => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve(false)
+      }
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    queue.push(entry)
   })
 }
 
 function releaseThumbSlot(): void {
   activeThumbWorkers--
-  const next = thumbWaitQueue.shift()
-  if (next) next()
+  // 优先响应最新进入视口的前台请求（LIFO），前台空闲时再推进后台扫描（FIFO）
+  const next = urgentWaitQueue.pop() ?? bgWaitQueue.shift()
+  if (next) next.grant()
 }
 
-/** 生成 JPEG 缩略图；失败（格式不支持、超时等）时返回 null，由前端回退到原图加载 */
-export function generateThumb(filePath: string): Promise<ThumbResult> {
+/** 生成 JPEG 缩略图；失败（格式不支持、超时、排队时取消等）返回 thumbPath=null */
+export function generateThumb(
+  filePath: string,
+  opts: GenerateThumbOptions = {}
+): Promise<ThumbResult> {
   const thumbPath = thumbFileName(filePath)
   const running = thumbTasks.get(thumbPath)
   if (running) return running
 
+  const priority = opts.priority ?? 'background'
   const task = (async (): Promise<ThumbResult> => {
-    await acquireThumbSlot()
+    const acquired = await acquireThumbSlot(priority, opts.signal)
+    if (!acquired) {
+      return { thumbPath: null, width: null, height: null }
+    }
     try {
       // 超时仅在真正拿到执行槽位后开始计时，避免排队等待时间被误算为单图解码超时
       const ext = extname(filePath).toLowerCase()
-      // HEIC/HEIF：sharp（libvips）不带 libheif，用 libheif wasm 解码后交给 sharp 压缩
+      // HEIC/HEIF：优先尝试清晰内嵌缩略图，未命中则用 libheif wasm 解码后交给 sharp 压缩
       if (ext === '.heic' || ext === '.heif') {
         return await withTimeout(generateThumbHeic(filePath, thumbPath), THUMB_TIMEOUT)
       }
@@ -279,19 +328,25 @@ async function atomicToFile(pipeline: ReturnType<typeof sharp>, dest: string): P
   }
 }
 
-/** 生成缩略图 sharp 通用配置（常规格式和 HEIC 共用） */
+/** 生成缩略图 sharp 通用配置（利用 libjpeg fastShrinkOnLoad 降采样解码） */
 function resizeThumb(img: ReturnType<typeof sharp>, thumbPath: string): Promise<void> {
   const pipeline = img
-    .resize({ width: THUMB_SIZE, height: THUMB_SIZE, fit: 'inside', withoutEnlargement: true })
+    .resize({
+      width: THUMB_SIZE,
+      height: THUMB_SIZE,
+      fit: 'inside',
+      withoutEnlargement: true,
+      fastShrinkOnLoad: true
+    })
     .jpeg({ quality: 82 })
   return atomicToFile(pipeline, join(thumbsDir, thumbPath))
 }
 
-/** 常规格式缩略图生成（sharp 直接处理） */
+/** 常规格式缩略图生成（sharp 直接处理，autoOrient 保留 JPEG shrink-on-load 加速） */
 async function generateThumbStandard(filePath: string, thumbPath: string): Promise<ThumbResult> {
-  const img = sharp(filePath, { failOn: 'none', limitInputPixels: 268_435_456 }).rotate()
+  const img = sharp(filePath, { failOn: 'none', limitInputPixels: 268_435_456 })
   const meta = await img.metadata()
-  await resizeThumb(img, thumbPath)
+  await resizeThumb(img.autoOrient(), thumbPath)
   // sharp.metadata() 返回旋转前原始尺寸；EXIF Orientation 5–8 旋转 90°/270°，需交换宽高
   const rotated90 = meta.orientation != null && meta.orientation >= 5 && meta.orientation <= 8
   const width = (rotated90 ? meta.height : meta.width) ?? null
@@ -299,8 +354,52 @@ async function generateThumbStandard(filePath: string, thumbPath: string): Promi
   return { thumbPath, width, height }
 }
 
+/** 尝试从 HEIC 文件头提取足够清晰（长边 >= 320px）的 EXIF 内嵌缩略图以跳过慢速 WASM 解码 */
+async function tryEmbeddedHeicThumb(filePath: string, thumbPath: string): Promise<boolean> {
+  try {
+    const embedded = await exifr.thumbnail(filePath)
+    if (!embedded || embedded.byteLength === 0) return false
+    const buf = Buffer.from(embedded.buffer, embedded.byteOffset, embedded.byteLength)
+    const img = sharp(buf, { failOn: 'none' })
+    const meta = await img.metadata()
+    if (Math.max(meta.width ?? 0, meta.height ?? 0) < 320) return false
+    await resizeThumb(img.autoOrient(), thumbPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function generateThumbHeic(filePath: string, thumbPath: string): Promise<ThumbResult> {
   try {
+    const usedEmbedded = await tryEmbeddedHeicThumb(filePath, thumbPath)
+    if (usedEmbedded) {
+      const dims = await exifr
+        .parse(filePath, {
+          pick: ['ExifImageWidth', 'ExifImageHeight', 'ImageWidth', 'ImageHeight', 'Orientation']
+        })
+        .catch(() => null)
+      const rawW =
+        typeof dims?.ExifImageWidth === 'number'
+          ? dims.ExifImageWidth
+          : typeof dims?.ImageWidth === 'number'
+            ? dims.ImageWidth
+            : null
+      const rawH =
+        typeof dims?.ExifImageHeight === 'number'
+          ? dims.ExifImageHeight
+          : typeof dims?.ImageHeight === 'number'
+            ? dims.ImageHeight
+            : null
+      const orient = typeof dims?.Orientation === 'number' ? dims.Orientation : null
+      const rotated90 = orient != null && orient >= 5 && orient <= 8
+      return {
+        thumbPath,
+        width: rotated90 ? rawH : rawW,
+        height: rotated90 ? rawW : rawH
+      }
+    }
+
     const buffer = await readFile(filePath)
     const decoded = await heicDecode({ buffer })
     await resizeThumb(

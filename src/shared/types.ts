@@ -31,6 +31,7 @@ export interface Photo {
   path: string
   filename: string
   size: number | null
+  mtime: number | null
   width: number | null
   height: number | null
   format: string | null
@@ -209,8 +210,8 @@ export interface Api {
     /** 右键照片：弹出系统上下文菜单（在资源管理器中显示 / 用系统图片浏览器打开） */
     showContextMenu: (path: string, x: number, y: number) => Promise<void>
   }
-  /** 缩略图缓存文件名 → 协议 URL */
-  thumbUrl: (thumbPath: string) => string
+  /** 缩略图缓存文件名 → 协议 URL（可选附带文件 mtime 版本号，配合强缓存避免原图修改后读旧图） */
+  thumbUrl: (thumbPath: string, version?: number | null) => string
   /** 照片绝对路径 → 协议 URL */
   photoUrl: (path: string) => string
   /** 复制图片到系统剪贴板；ok=false 表示读取/复制失败 */

@@ -137,7 +137,8 @@ function App(): React.JSX.Element {
   const [folders, setFolders] = useState<Folder[]>([])
   const [activeScope, setActiveScope] = useState<ActiveScope>(null)
   const [view, setView] = useState<View>(initialUi.view)
-  const [photos, setPhotos] = useState<Photo[]>([])
+  /** 按页索引存储的稀疏照片缓存（pageIndex → 该页最多 PAGE_SIZE 张照片），支持滚动条直接跳转到任意位置 */
+  const [photoPages, setPhotoPages] = useState<Record<number, Photo[]>>({})
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [gpsPhotos, setGpsPhotos] = useState<Photo[]>([])
@@ -236,7 +237,8 @@ function App(): React.JSX.Element {
     return () => clearTimeout(t)
   }, [searchInput])
 
-  const loadSeq = useRef(0) // 列表请求序号，防止快速切换时的竞态
+  const loadSeq = useRef(0) // 列表作用域序号，切换相册/筛选/排序时递增，用于丢弃过期页响应
+  const inflightPagesRef = useRef<Set<number>>(new Set()) // 当前序号下正在请求的页号集合，防重复并发拉取
   const gpsSeq = useRef(0) // 地图 GPS 请求序号，防止快速切换时的竞态
   const autoScanRanRef = useRef(false) // 启动自动增量扫描每会话只触发一次
   const lastMinWidthRef = useRef<number | null>(null)
@@ -248,10 +250,14 @@ function App(): React.JSX.Element {
   useEffect(() => {
     viewRef.current = view
   }, [view])
-  const photosRef = useRef<Photo[]>(photos)
+  const photoPagesRef = useRef<Record<number, Photo[]>>(photoPages)
   useEffect(() => {
-    photosRef.current = photos
-  }, [photos])
+    photoPagesRef.current = photoPages
+  }, [photoPages])
+  const totalRef = useRef(total)
+  useEffect(() => {
+    totalRef.current = total
+  }, [total])
   const gpsPhotosRef = useRef<Photo[]>(gpsPhotos)
   useEffect(() => {
     gpsPhotosRef.current = gpsPhotos
@@ -318,18 +324,98 @@ function App(): React.JSX.Element {
     }
   }, [])
 
-  const loadPage = useCallback(async (folderId: number | null, offset: number, append: boolean) => {
-    const seq = ++loadSeq.current
-    setLoading(true)
-    try {
-      const page = await window.api.photos.list(folderId, offset, PAGE_SIZE, optsRef.current)
-      if (seq !== loadSeq.current) return // 已被更新的请求取代
-      setTotal(page.total)
-      setPhotos((prev) => (append ? [...prev, ...page.photos] : page.photos))
-    } finally {
-      if (seq === loadSeq.current) setLoading(false)
-    }
-  }, [])
+  /** 按页号拉取单页数据并写入稀疏缓存（带去重与作用域序号守卫） */
+  const fetchGridPage = useCallback(
+    async (
+      folderId: number | null,
+      pageIndex: number,
+      seq: number,
+      replaceAll = false
+    ): Promise<void> => {
+      if (pageIndex < 0) return
+      if (!replaceAll && inflightPagesRef.current.has(pageIndex)) return
+      inflightPagesRef.current.add(pageIndex)
+      try {
+        const page = await window.api.photos.list(
+          folderId,
+          pageIndex * PAGE_SIZE,
+          PAGE_SIZE,
+          optsRef.current
+        )
+        if (seq !== loadSeq.current) return // 已被更新的作用域/筛选取代
+        totalRef.current = page.total
+        setTotal(page.total)
+        setPhotoPages((prev) => {
+          const next = replaceAll
+            ? { [pageIndex]: page.photos }
+            : { ...prev, [pageIndex]: page.photos }
+          photoPagesRef.current = next
+          return next
+        })
+      } finally {
+        if (seq === loadSeq.current) {
+          inflightPagesRef.current.delete(pageIndex)
+          if (replaceAll) setLoading(false)
+        }
+      }
+    },
+    []
+  )
+
+  /** 重置网格稀疏缓存并拉取第 0 页（获取最新 total 供滚动条立即撑满全长） */
+  const resetGridAndLoad = useCallback(
+    async (folderId: number | null, clearImmediately: boolean): Promise<void> => {
+      const seq = ++loadSeq.current
+      inflightPagesRef.current.clear()
+      if (clearImmediately) {
+        photoPagesRef.current = {}
+        setPhotoPages({})
+        totalRef.current = 0
+        setTotal(0)
+      }
+      setLoading(true)
+      await fetchGridPage(folderId, 0, seq, true)
+    },
+    [fetchGridPage]
+  )
+
+  /** 虚拟网格或大图请求确保 [startIndex, endIndex) 区间内的页面已加载 */
+  const ensureGridRange = useCallback(
+    (startIndex: number, endIndex: number): void => {
+      const scope = activeScopeRef.current
+      if (scope == null || totalRef.current <= 0) return
+      const clampedStart = Math.max(0, Math.min(totalRef.current - 1, startIndex))
+      const clampedEnd = Math.max(clampedStart + 1, Math.min(totalRef.current, endIndex))
+      const startPage = Math.floor(clampedStart / PAGE_SIZE)
+      const endPage = Math.floor((clampedEnd - 1) / PAGE_SIZE)
+      const targetId = scope === 'all' ? null : scope
+      const seq = loadSeq.current
+      for (let p = startPage; p <= endPage; p++) {
+        if (photoPagesRef.current[p] == null && !inflightPagesRef.current.has(p)) {
+          void fetchGridPage(targetId, p, seq, false)
+        }
+      }
+    },
+    [fetchGridPage]
+  )
+
+  /** 大图模式下预取当前索引及相邻页，保证跨页 ←/→/Home/End 瞬切 */
+  const ensureGridIndex = useCallback(
+    (index: number): void => {
+      if (totalRef.current <= 0) return
+      ensureGridRange(Math.max(0, index - 2), Math.min(totalRef.current, index + 3))
+    },
+    [ensureGridRange]
+  )
+
+  /** O(1) 按全局索引读取网格稀疏缓存中的照片 */
+  const getGridPhoto = useCallback(
+    (index: number): Photo | undefined => {
+      if (index < 0) return undefined
+      return photoPages[Math.floor(index / PAGE_SIZE)]?.[index % PAGE_SIZE]
+    },
+    [photoPages]
+  )
 
   const loadGps = useCallback(async (folderId: number | null) => {
     const seq = ++gpsSeq.current
@@ -341,13 +427,15 @@ function App(): React.JSX.Element {
 
   // 切换总览 / 相册 / 过滤 / 排序 / 搜索 / 视图 → 重新加载；无相册时清空脏状态
   useEffect(() => {
-    // setTimeout 排程：loadPage/loadGps 内部有同步 setState，
-    // 直接调用会触发 react-hooks/set-state-in-effect 报错（与初始加载同款处理）
+    // setTimeout 排程：内部有同步 setState，直接调用会触发 react-hooks/set-state-in-effect 报错
     const timer = setTimeout(() => {
       if (activeScope == null) {
         loadSeq.current++
+        inflightPagesRef.current.clear()
         gpsSeq.current++
-        setPhotos([])
+        photoPagesRef.current = {}
+        setPhotoPages({})
+        totalRef.current = 0
         setTotal(0)
         setGpsPhotos([])
         setGpsTotal(0)
@@ -359,11 +447,11 @@ function App(): React.JSX.Element {
       if (view === 'map') {
         void loadGps(targetId)
       } else {
-        void loadPage(targetId, 0, false)
+        void resetGridAndLoad(targetId, true)
       }
     }, 0)
     return () => clearTimeout(timer)
-  }, [activeScope, opts, view, loadPage, loadGps])
+  }, [activeScope, opts, view, resetGridAndLoad, loadGps])
 
   // 订阅扫描进度
   useEffect(() => {
@@ -383,21 +471,14 @@ function App(): React.JSX.Element {
           if (viewRef.current === 'map') {
             void loadGps(targetId)
           } else {
-            // 直接覆盖加载，避免先清空列表导致网格白闪与滚动条跳动
-            void loadPage(targetId, 0, false)
+            // 直接覆盖加载第 0 页，避免先清空导致白闪
+            void resetGridAndLoad(targetId, false)
           }
         }
       }
     })
     return off
-  }, [refreshFolders, loadPage, loadGps, showNotice])
-
-  const loadMore = useCallback(() => {
-    if (loading || activeScope == null) return
-    if (photos.length >= total) return
-    const targetId = activeScope === 'all' ? null : activeScope
-    void loadPage(targetId, photos.length, true)
-  }, [loading, activeScope, photos.length, total, loadPage])
+  }, [refreshFolders, resetGridAndLoad, loadGps, showNotice])
 
   const reloadActive = useCallback(() => {
     const scope = activeScopeRef.current
@@ -406,11 +487,9 @@ function App(): React.JSX.Element {
     if (viewRef.current === 'map') {
       void loadGps(targetId)
     } else {
-      setPhotos([])
-      setTotal(0)
-      void loadPage(targetId, 0, false)
+      void resetGridAndLoad(targetId, true)
     }
-  }, [loadPage, loadGps])
+  }, [resetGridAndLoad, loadGps])
 
   // 当前过滤条件下该照片是否仍可见
   const matchesFilter = useCallback((p: Photo): boolean => {
@@ -421,40 +500,83 @@ function App(): React.JSX.Element {
     return true
   }, [])
 
-  /** 评分/收藏变更：同步更新网格、地图、Lightbox 三处数据；不再满足过滤时原位移除，避免 Lightbox 闪退重挂载 */
+  /** 评分/收藏变更：同步更新稀疏页缓存、地图与 Lightbox；不再满足过滤时原位移除，避免 Lightbox 闪退重挂载 */
   const applyMeta = useCallback(
     (photo: Photo, patch: Partial<Photo>): boolean => {
       const updated = { ...photo, ...patch }
       if (matchesFilter(updated)) {
-        setPhotos((prev) => prev.map((p) => (p.id === photo.id ? updated : p)))
+        setPhotoPages((prev) => {
+          let changed = false
+          const next: Record<number, Photo[]> = {}
+          for (const [k, list] of Object.entries(prev)) {
+            const pageNum = Number(k)
+            if (list.some((p) => p.id === photo.id)) {
+              changed = true
+              next[pageNum] = list.map((p) => (p.id === photo.id ? updated : p))
+            } else {
+              next[pageNum] = list
+            }
+          }
+          if (!changed) return prev
+          photoPagesRef.current = next
+          return next
+        })
         setGpsPhotos((prev) => prev.map((p) => (p.id === photo.id ? updated : p)))
         return true
       }
 
-      const hadInGrid = photosRef.current.some((p) => p.id === photo.id)
+      // 在稀疏缓存中找到命中页：原位移除并使后续页失效（防止全局偏移错位），同时后台补齐当前页
+      let hitPage: number | null = null
+      for (const [k, list] of Object.entries(photoPagesRef.current)) {
+        if (list.some((p) => p.id === photo.id)) {
+          hitPage = Number(k)
+          break
+        }
+      }
       const hadInGps = gpsPhotosRef.current.some((p) => p.id === photo.id)
-      const nextGridLen = hadInGrid ? photosRef.current.length - 1 : photosRef.current.length
+      const nextGridTotal = hitPage != null ? Math.max(0, totalRef.current - 1) : totalRef.current
       const nextGpsLen = hadInGps ? gpsPhotosRef.current.length - 1 : gpsPhotosRef.current.length
 
-      if (hadInGrid) {
-        setPhotos((prev) => prev.filter((p) => p.id !== photo.id))
-        setTotal((t) => Math.max(0, t - 1))
+      if (hitPage != null) {
+        totalRef.current = nextGridTotal
+        setTotal(nextGridTotal)
+        setPhotoPages((prev) => {
+          const next: Record<number, Photo[]> = {}
+          for (const [k, list] of Object.entries(prev)) {
+            const pageNum = Number(k)
+            if (pageNum < hitPage!) {
+              next[pageNum] = list
+            } else if (pageNum === hitPage) {
+              const filtered = list.filter((p) => p.id !== photo.id)
+              // 若下一页已缓存，把下一页首项顺移补入当前页，保证翻页丝滑无空洞
+              const nextPageHead = prev[hitPage + 1]?.[0]
+              next[pageNum] = nextPageHead ? [...filtered, nextPageHead] : filtered
+            }
+            // pageNum > hitPage 的页因偏移整体前移 1 位，丢弃缓存由按需加载补齐
+          }
+          photoPagesRef.current = next
+          return next
+        })
+        const scope = activeScopeRef.current
+        if (scope != null && nextGridTotal > 0) {
+          void fetchGridPage(scope === 'all' ? null : scope, hitPage, loadSeq.current, false)
+        }
       }
       if (hadInGps) {
         setGpsPhotos((prev) => prev.filter((p) => p.id !== photo.id))
       }
-      if (hadInGrid || hadInGps) {
+      if (hitPage != null || hadInGps) {
         setGpsTotal((t) => Math.max(0, t - 1))
       }
       setLightbox((cur) => {
         if (!cur) return null
-        const len = cur.source === 'grid' ? nextGridLen : nextGpsLen
+        const len = cur.source === 'grid' ? nextGridTotal : nextGpsLen
         if (len <= 0) return null
         return cur.index >= len ? { ...cur, index: len - 1 } : cur
       })
       return false
     },
-    [matchesFilter]
+    [matchesFilter, fetchGridPage]
   )
 
   const handleSetRating = (photo: Photo, rating: number): void => {
@@ -765,12 +887,12 @@ function App(): React.JSX.Element {
             {view === 'grid' ? (
               <PhotoGrid
                 scopeKey={activeScope}
-                photos={photos}
                 total={total}
                 loading={loading}
                 cell={cell}
+                getPhoto={getGridPhoto}
+                onEnsureRange={ensureGridRange}
                 onCellChange={setCell}
-                onLoadMore={loadMore}
                 onOpen={(i) => setLightbox({ source: 'grid', index: i })}
               />
             ) : (
@@ -794,9 +916,10 @@ function App(): React.JSX.Element {
       </Group>
       {(() => {
         if (lightbox == null) return null
-        // 大图数据实时取自当前视图数据源：网格分页 / 地图全部 GPS 照片
-        const lbPhotos = lightbox.source === 'grid' ? photos : gpsPhotos
-        if (lbPhotos[lightbox.index] == null) return null
+        const lbTotal = lightbox.source === 'grid' ? total : gpsPhotos.length
+        if (lbTotal <= 0 || lightbox.index < 0 || lightbox.index >= lbTotal) return null
+        const lbGetPhoto =
+          lightbox.source === 'grid' ? getGridPhoto : (i: number): Photo | undefined => gpsPhotos[i]
         const initialSideOpen =
           settings.lightboxSidePanelMode === 'open'
             ? true
@@ -805,10 +928,10 @@ function App(): React.JSX.Element {
               : settings.lightboxSideOpen
         return (
           <Lightbox
-            photos={lbPhotos}
+            getPhoto={lbGetPhoto}
             index={lightbox.index}
-            total={lightbox.source === 'grid' ? total : gpsPhotos.length}
-            onLoadMore={lightbox.source === 'grid' ? loadMore : undefined}
+            total={lbTotal}
+            onEnsureIndex={lightbox.source === 'grid' ? ensureGridIndex : undefined}
             wheelMode={settings.lightboxWheelMode}
             doubleClickMode={settings.lightboxDoubleClick}
             slideshowInterval={settings.slideshowInterval}
