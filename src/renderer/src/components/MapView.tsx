@@ -79,8 +79,10 @@ function toMapCoords(p: Photo, gcj02: boolean): [number, number] {
 interface MapViewProps {
   /** 带 GPS 的照片 */
   photos: Photo[]
-  /** 文件夹照片总数（含无 GPS），用于提示未显示数量 */
+  /** 文件夹（或总览）照片总数（含无 GPS），用于提示未显示数量 */
   total: number
+  /** 是否处于「全部照片」总览模式 */
+  isOverview?: boolean
   /** 设置项解析后的初始底图 */
   defaultBasemap: BasemapId
   /** OSM 代理变更计数：变化时重载 OSM 瓦片 */
@@ -192,6 +194,7 @@ function ClusterLayer({
 function MapView({
   photos,
   total,
+  isOverview = false,
   defaultBasemap,
   osmProxyVersion,
   theme,
@@ -249,7 +252,11 @@ function MapView({
           </button>
         ))}
       </div>
-      {photos.length === 0 && <div className="map-note">该文件夹暂无带位置信息的照片</div>}
+      {photos.length === 0 && (
+        <div className="map-note">
+          {isOverview ? '暂无带位置信息的照片' : '该文件夹暂无带位置信息的照片'}
+        </div>
+      )}
       {photos.length > 0 && noGps > 0 && (
         <div className="map-note">{noGps} 张照片没有位置信息，未在地图上显示</div>
       )}

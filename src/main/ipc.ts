@@ -16,7 +16,13 @@ import type { NativeImage } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import * as db from './db'
 import { IMAGE_EXTS } from './constants'
-import { scanFolder, scanFoldersSequential, cancelScan, cancelScanAndWait } from './scanner'
+import {
+  scanFolder,
+  scanFoldersSequential,
+  cancelScan,
+  cancelAllScans,
+  cancelScanAndWait
+} from './scanner'
 import {
   clearPreviewsCache,
   clearThumbsCache,
@@ -198,6 +204,10 @@ export function registerIpc(): void {
     cancelScan(id)
   })
 
+  safeHandle('folders:cancelAllScans', () => {
+    cancelAllScans()
+  })
+
   safeHandle('folders:context-menu', (e, path: string, x: number, y: number) => {
     if (typeof path !== 'string' || !db.hasFolderPath(path)) return
     if (!Number.isFinite(x) || !Number.isFinite(y)) return
@@ -220,14 +230,14 @@ export function registerIpc(): void {
 
   safeHandle(
     'photos:list',
-    (_e, folderId: number, offset: number, limit: number, opts: PhotoListOptions = {}) => {
-      if (!isPositiveInt(folderId)) return { photos: [], total: 0 }
+    (_e, folderId: number | null, offset: number, limit: number, opts: PhotoListOptions = {}) => {
+      if (folderId !== null && !isPositiveInt(folderId)) return { photos: [], total: 0 }
       return db.listPhotos(folderId, offset, limit, sanitizePhotoListOptions(opts))
     }
   )
 
-  safeHandle('photos:gpsList', (_e, folderId: number, opts: PhotoListOptions = {}) => {
-    if (!isPositiveInt(folderId)) return { photos: [], total: 0 }
+  safeHandle('photos:gpsList', (_e, folderId: number | null, opts: PhotoListOptions = {}) => {
+    if (folderId !== null && !isPositiveInt(folderId)) return { photos: [], total: 0 }
     return db.listGpsPhotos(folderId, sanitizePhotoListOptions(opts))
   })
 

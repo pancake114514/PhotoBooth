@@ -68,11 +68,21 @@ async function mapLimit<T>(
 const scanningFolders = new Set<number>()
 const scanPromises = new Map<number, Promise<void>>()
 const cancelFlags = new Map<number, boolean>()
+/** 批量串行扫描批次号：cancelAllScans 递增此号以中止排队中尚未开始的相册 */
+let batchScanSeq = 0
 
 /** 取消正在进行的扫描（安全：未在扫描则无效果） */
 export function cancelScan(folderId: number): void {
   if (scanningFolders.has(folderId)) {
     cancelFlags.set(folderId, true)
+  }
+}
+
+/** 取消所有进行中及排队中的相册扫描 */
+export function cancelAllScans(): void {
+  batchScanSeq++
+  for (const id of scanningFolders) {
+    cancelFlags.set(id, true)
   }
 }
 
@@ -98,9 +108,11 @@ export function scanFolder(folderId: number, dir: string): Promise<void> {
   return task
 }
 
-/** 串行扫描多个相册（用于启动时自动增量扫描全部相册，避免并发打满磁盘与 CPU） */
+/** 串行扫描多个相册（用于总览模式重扫与启动时自动增量扫描，避免并发打满磁盘与 CPU） */
 export async function scanFoldersSequential(folderIds: number[]): Promise<void> {
+  const mySeq = ++batchScanSeq
   for (const id of folderIds) {
+    if (mySeq !== batchScanSeq) break // 已被 cancelAllScans 或新批次中止
     const folder = getFolder(id)
     if (!folder) continue // 排队期间可能已被移除
     await scanFolder(folder.id, folder.path)

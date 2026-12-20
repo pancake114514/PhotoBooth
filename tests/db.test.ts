@@ -199,4 +199,70 @@ describe('db module', () => {
       expect(updated.favorite).toBe(1)
     }
   })
+
+  it('总览模式（folderId=null）跨相册按 COALESCE(taken_at, mtime) 混排并支持地图聚合与筛选', () => {
+    const dirA = join('/photos', 'albumA')
+    const dirB = join('/photos', 'albumB')
+    const fA = addFolder(dirA, 'albumA')
+    const fB = addFolder(dirB, 'albumB')
+
+    const a1 = join(dirA, 'a-new.jpg')
+    const a2 = join(dirA, 'a-old.jpg')
+    const b1 = join(dirB, 'b-no-exif.jpg')
+    const b2 = join(dirB, 'b-mid.jpg')
+
+    scanBegin(fA.id)
+    flushScanBatch(
+      fA.id,
+      [
+        makePhoto(fA.id, a1, { takenAt: 3000, mtime: 100, gpsLat: 39.9, gpsLng: 116.4 }),
+        makePhoto(fA.id, a2, { takenAt: 1000, mtime: 9000 })
+      ],
+      [a1, a2]
+    )
+    scanEnd(fA.id)
+
+    scanBegin(fB.id)
+    flushScanBatch(
+      fB.id,
+      [
+        // 无 EXIF 拍摄时间，应按 mtime=2500 排在 3000 与 2000 之间
+        makePhoto(fB.id, b1, { takenAt: null, mtime: 2500 }),
+        makePhoto(fB.id, b2, { takenAt: 2000, mtime: 500, gpsLat: 31.2, gpsLng: 121.4 })
+      ],
+      [b1, b2]
+    )
+    scanEnd(fB.id)
+
+    const desc = listPhotos(null, 0, 10, { sortBy: 'taken_desc' })
+    expect(desc.total).toBe(4)
+    expect(desc.photos.map((p) => p.filename)).toEqual([
+      'a-new.jpg',
+      'b-no-exif.jpg',
+      'b-mid.jpg',
+      'a-old.jpg'
+    ])
+
+    const asc = listPhotos(null, 0, 10, { sortBy: 'taken_asc' })
+    expect(asc.photos.map((p) => p.filename)).toEqual([
+      'a-old.jpg',
+      'b-mid.jpg',
+      'b-no-exif.jpg',
+      'a-new.jpg'
+    ])
+
+    // 跨相册筛选（收藏 + 星级）
+    updateFavorite(desc.photos[0].id, true)
+    updateRating(desc.photos[0].id, 5)
+    updateFavorite(desc.photos[2].id, true)
+    updateRating(desc.photos[2].id, 3)
+    const favHigh = listPhotos(null, 0, 10, { favoriteOnly: true, minRating: 4 })
+    expect(favHigh.total).toBe(1)
+    expect(favHigh.photos[0].filename).toBe('a-new.jpg')
+
+    // 跨相册地图 GPS 聚合
+    const gpsAll = listGpsPhotos(null)
+    expect(gpsAll.total).toBe(4)
+    expect(gpsAll.photos.map((p) => p.filename).sort()).toEqual(['a-new.jpg', 'b-mid.jpg'])
+  })
 })

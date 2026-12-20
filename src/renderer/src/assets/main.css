@@ -181,6 +181,13 @@
   color: var(--text-1);
 }
 
+.folder-divider {
+  flex: none;
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--border);
+}
+
 .folder-text {
   flex: 1;
   min-width: 0;

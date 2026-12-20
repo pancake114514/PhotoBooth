@@ -3,6 +3,7 @@ import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import {
   DEFAULT_SETTINGS,
   LAYOUT,
+  type ActiveScope,
   type AppSettings,
   type BasemapId,
   type Folder,
@@ -134,7 +135,7 @@ function App(): React.JSX.Element {
       : true
   )
   const [folders, setFolders] = useState<Folder[]>([])
-  const [activeId, setActiveId] = useState<number | null>(null)
+  const [activeScope, setActiveScope] = useState<ActiveScope>(null)
   const [view, setView] = useState<View>(initialUi.view)
   const [photos, setPhotos] = useState<Photo[]>([])
   const [total, setTotal] = useState(0)
@@ -239,10 +240,10 @@ function App(): React.JSX.Element {
   const gpsSeq = useRef(0) // 地图 GPS 请求序号，防止快速切换时的竞态
   const autoScanRanRef = useRef(false) // 启动自动增量扫描每会话只触发一次
   const lastMinWidthRef = useRef<number | null>(null)
-  const activeIdRef = useRef<number | null>(null)
+  const activeScopeRef = useRef<ActiveScope>(null)
   useEffect(() => {
-    activeIdRef.current = activeId
-  }, [activeId])
+    activeScopeRef.current = activeScope
+  }, [activeScope])
   const viewRef = useRef<View>(view)
   useEffect(() => {
     viewRef.current = view
@@ -275,12 +276,15 @@ function App(): React.JSX.Element {
   const refreshFolders = useCallback(async () => {
     const list = await window.api.folders.list()
     setFolders(list)
-    setActiveId((cur) =>
-      cur != null && list.some((f) => f.id === cur) ? cur : (list[0]?.id ?? null)
-    )
+    setActiveScope((cur) => {
+      if (list.length === 0) return null
+      if (cur === 'all') return 'all'
+      if (typeof cur === 'number' && list.some((f) => f.id === cur)) return cur
+      return 'all'
+    })
   }, [])
 
-  // 初始加载：并发读取相册与设置，并按 autoScanOnStartup 触发一次启动期增量扫描
+  // 初始加载：并发读取相册与设置；默认进入「全部照片」总览模式，并按配置触发启动期增量扫描
   useEffect(() => {
     let cancelled = false
     const id = setTimeout(() => {
@@ -289,15 +293,19 @@ function App(): React.JSX.Element {
           if (cancelled) return
           setFolders(list)
           setSettings(loadedSettings)
-          const initialActive = list[0]?.id ?? null
-          setActiveId((cur) =>
-            cur != null && list.some((f) => f.id === cur) ? cur : initialActive
-          )
+          const initialScope: ActiveScope = list.length > 0 ? 'all' : null
+          setActiveScope((cur) => {
+            if (list.length === 0) return null
+            if (cur === 'all') return 'all'
+            if (typeof cur === 'number' && list.some((f) => f.id === cur)) return cur
+            return initialScope
+          })
           if (!autoScanRanRef.current && list.length > 0) {
             autoScanRanRef.current = true
-            if (loadedSettings.autoScanOnStartup === 'active' && initialActive != null) {
-              void window.api.folders.rescan(initialActive)
-            } else if (loadedSettings.autoScanOnStartup === 'all') {
+            if (
+              loadedSettings.autoScanOnStartup === 'active' ||
+              loadedSettings.autoScanOnStartup === 'all'
+            ) {
               void window.api.folders.rescanAll()
             }
           }
@@ -310,7 +318,7 @@ function App(): React.JSX.Element {
     }
   }, [])
 
-  const loadPage = useCallback(async (folderId: number, offset: number, append: boolean) => {
+  const loadPage = useCallback(async (folderId: number | null, offset: number, append: boolean) => {
     const seq = ++loadSeq.current
     setLoading(true)
     try {
@@ -323,7 +331,7 @@ function App(): React.JSX.Element {
     }
   }, [])
 
-  const loadGps = useCallback(async (folderId: number) => {
+  const loadGps = useCallback(async (folderId: number | null) => {
     const seq = ++gpsSeq.current
     const res = await window.api.photos.gpsList(folderId, optsRef.current)
     if (seq !== gpsSeq.current) return // 已被更新的请求取代
@@ -331,12 +339,12 @@ function App(): React.JSX.Element {
     setGpsTotal(res.total)
   }, [])
 
-  // 切换文件夹 / 过滤 / 排序 / 搜索 / 视图 → 重新加载；无激活相册时清空脏状态
+  // 切换总览 / 相册 / 过滤 / 排序 / 搜索 / 视图 → 重新加载；无相册时清空脏状态
   useEffect(() => {
     // setTimeout 排程：loadPage/loadGps 内部有同步 setState，
     // 直接调用会触发 react-hooks/set-state-in-effect 报错（与初始加载同款处理）
     const timer = setTimeout(() => {
-      if (activeId == null) {
+      if (activeScope == null) {
         loadSeq.current++
         gpsSeq.current++
         setPhotos([])
@@ -347,14 +355,15 @@ function App(): React.JSX.Element {
         setLightbox(null)
         return
       }
+      const targetId = activeScope === 'all' ? null : activeScope
       if (view === 'map') {
-        void loadGps(activeId)
+        void loadGps(targetId)
       } else {
-        void loadPage(activeId, 0, false)
+        void loadPage(targetId, 0, false)
       }
     }, 0)
     return () => clearTimeout(timer)
-  }, [activeId, opts, view, loadPage, loadGps])
+  }, [activeScope, opts, view, loadPage, loadGps])
 
   // 订阅扫描进度
   useEffect(() => {
@@ -368,12 +377,14 @@ function App(): React.JSX.Element {
           showNotice(p.message)
         }
         void refreshFolders() // 更新文件夹照片计数
-        if (p.folderId === activeIdRef.current) {
+        const scope = activeScopeRef.current
+        if (scope === 'all' || p.folderId === scope) {
+          const targetId = scope === 'all' ? null : p.folderId
           if (viewRef.current === 'map') {
-            void loadGps(p.folderId)
+            void loadGps(targetId)
           } else {
             // 直接覆盖加载，避免先清空列表导致网格白闪与滚动条跳动
-            void loadPage(p.folderId, 0, false)
+            void loadPage(targetId, 0, false)
           }
         }
       }
@@ -382,20 +393,22 @@ function App(): React.JSX.Element {
   }, [refreshFolders, loadPage, loadGps, showNotice])
 
   const loadMore = useCallback(() => {
-    if (loading || activeId == null) return
+    if (loading || activeScope == null) return
     if (photos.length >= total) return
-    void loadPage(activeId, photos.length, true)
-  }, [loading, activeId, photos.length, total, loadPage])
+    const targetId = activeScope === 'all' ? null : activeScope
+    void loadPage(targetId, photos.length, true)
+  }, [loading, activeScope, photos.length, total, loadPage])
 
   const reloadActive = useCallback(() => {
-    const id = activeIdRef.current
-    if (id == null) return
+    const scope = activeScopeRef.current
+    if (scope == null) return
+    const targetId = scope === 'all' ? null : scope
     if (viewRef.current === 'map') {
-      void loadGps(id)
+      void loadGps(targetId)
     } else {
       setPhotos([])
       setTotal(0)
-      void loadPage(id, 0, false)
+      void loadPage(targetId, 0, false)
     }
   }, [loadPage, loadGps])
 
@@ -497,7 +510,7 @@ function App(): React.JSX.Element {
     const folder = await window.api.folders.add()
     if (folder) {
       await refreshFolders()
-      setActiveId(folder.id)
+      setActiveScope(folder.id)
     }
   }
 
@@ -512,8 +525,16 @@ function App(): React.JSX.Element {
     void window.api.folders.rescan(id)
   }
 
+  const handleRescanAll = (): void => {
+    void window.api.folders.rescanAll()
+  }
+
   const handleCancelScan = (id: number): void => {
     void window.api.folders.cancelScan(id)
+  }
+
+  const handleCancelAllScans = (): void => {
+    void window.api.folders.cancelAllScans()
   }
 
   const handleSidebarExpand = useCallback((): void => {
@@ -545,10 +566,25 @@ function App(): React.JSX.Element {
   const effectiveBasemap: BasemapId =
     settings.defaultBasemap === 'remember' ? settings.lastBasemap : settings.defaultBasemap
 
-  const activeFolder = folders.find((f) => f.id === activeId) ?? null
-  const activeScan = activeId != null ? scanMap[activeId] : undefined
+  const isOverview = activeScope === 'all'
+  const activeFolder =
+    typeof activeScope === 'number' ? (folders.find((f) => f.id === activeScope) ?? null) : null
+  const overviewScanningFolder = isOverview
+    ? folders.find((f) => {
+        const s = scanMap[f.id]
+        return s != null && (s.phase === 'walking' || s.phase === 'processing')
+      })
+    : undefined
+  const activeScan = isOverview
+    ? overviewScanningFolder
+      ? scanMap[overviewScanningFolder.id]
+      : undefined
+    : typeof activeScope === 'number'
+      ? scanMap[activeScope]
+      : undefined
   const isScanning =
     activeScan != null && (activeScan.phase === 'walking' || activeScan.phase === 'processing')
+  const canRescan = (isOverview && folders.length > 0) || activeFolder != null
   const ratingActive = exactRating > 0 || gtRating != null
 
   return (
@@ -578,10 +614,10 @@ function App(): React.JSX.Element {
         >
           <Sidebar
             folders={folders}
-            activeId={activeId}
+            activeScope={activeScope}
             scanMap={scanMap}
             collapsed={sidebarCollapsed}
-            onSelect={setActiveId}
+            onSelect={setActiveScope}
             onAdd={handleAdd}
             onRemove={handleRemove}
             onExpand={handleSidebarExpand}
@@ -595,23 +631,31 @@ function App(): React.JSX.Element {
             <header className="toolbar">
               <div className="title-block">
                 <div className="title-row">
-                  <h1>{activeFolder ? activeFolder.name : '照片'}</h1>
-                  {activeFolder &&
+                  <h1>{isOverview ? '全部照片' : activeFolder ? activeFolder.name : '照片'}</h1>
+                  {canRescan &&
                     (isScanning ? (
                       <button
                         className="btn btn-round"
                         title="取消扫描"
                         aria-label="取消扫描"
-                        onClick={() => handleCancelScan(activeFolder.id)}
+                        onClick={() =>
+                          isOverview
+                            ? handleCancelAllScans()
+                            : activeFolder && handleCancelScan(activeFolder.id)
+                        }
                       >
                         <Icon name="x" size={16} />
                       </button>
                     ) : (
                       <button
                         className="btn btn-round"
-                        title="重新扫描"
-                        aria-label="重新扫描"
-                        onClick={() => handleRescan(activeFolder.id)}
+                        title={isOverview ? '重新扫描全部相册' : '重新扫描'}
+                        aria-label={isOverview ? '重新扫描全部相册' : '重新扫描'}
+                        onClick={() =>
+                          isOverview
+                            ? handleRescanAll()
+                            : activeFolder && handleRescan(activeFolder.id)
+                        }
                       >
                         <Icon name="refresh" size={16} />
                       </button>
@@ -620,8 +664,12 @@ function App(): React.JSX.Element {
                 <span className="title-sub">
                   {isScanning && activeScan
                     ? activeScan.phase === 'walking'
-                      ? '正在扫描…'
-                      : `扫描中 ${activeScan.done} / ${activeScan.total}`
+                      ? isOverview && overviewScanningFolder
+                        ? `正在扫描「${overviewScanningFolder.name}」…`
+                        : '正在扫描…'
+                      : isOverview && overviewScanningFolder
+                        ? `扫描「${overviewScanningFolder.name}」 ${activeScan.done} / ${activeScan.total}`
+                        : `扫描中 ${activeScan.done} / ${activeScan.total}`
                     : `${view === 'map' ? gpsTotal : total} 张`}
                 </span>
               </div>
@@ -716,7 +764,7 @@ function App(): React.JSX.Element {
             )}
             {view === 'grid' ? (
               <PhotoGrid
-                folderId={activeId}
+                scopeKey={activeScope}
                 photos={photos}
                 total={total}
                 loading={loading}
@@ -729,6 +777,7 @@ function App(): React.JSX.Element {
               <MapView
                 photos={gpsPhotos}
                 total={gpsTotal}
+                isOverview={isOverview}
                 defaultBasemap={effectiveBasemap}
                 osmProxyVersion={osmProxyVersion}
                 theme={resolvedTheme}

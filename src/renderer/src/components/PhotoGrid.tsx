@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { Photo } from '../../../shared/types'
+import type { ActiveScope, Photo } from '../../../shared/types'
 import { formatDate } from '../utils/format'
 import { useGridReflow } from '../hooks/useGridReflow'
 import Icon from './Icons'
 import OverlayScrollbar from './OverlayScrollbar'
 
 interface Props {
-  folderId: number | null
+  scopeKey: ActiveScope
   photos: Photo[]
   total: number
   loading: boolean
@@ -18,7 +18,7 @@ interface Props {
 }
 
 function PhotoGrid({
-  folderId,
+  scopeKey,
   photos,
   total,
   loading,
@@ -34,10 +34,10 @@ function PhotoGrid({
   const layoutKey = useMemo(() => photos.map((p) => p.id).join(','), [photos])
   useGridReflow(grid, layoutKey, cell, onCellChange)
 
-  // 切换相册时滚动回顶部
+  // 切换总览或相册时滚动回顶部
   useEffect(() => {
     grid?.scrollTo({ top: 0 })
-  }, [folderId, grid])
+  }, [scopeKey, grid])
 
   useEffect(() => {
     const el = sentinelRef.current
@@ -91,6 +91,13 @@ function PhotoGrid({
               src={p.thumbPath ? window.api.thumbUrl(p.thumbPath) : window.api.photoUrl(p.path)}
               alt={p.filename}
               loading="lazy"
+              onError={(e) => {
+                // 缩略图加载失败时单次回退至原图协议，避免永久裂图
+                if (p.thumbPath && !e.currentTarget.dataset.fallback) {
+                  e.currentTarget.dataset.fallback = '1'
+                  e.currentTarget.src = window.api.photoUrl(p.path)
+                }
+              }}
             />
             {(p.favorite === 1 || p.rating > 0) && (
               <div className="cell-badges">

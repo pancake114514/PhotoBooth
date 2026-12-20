@@ -47,12 +47,15 @@ CREATE TABLE IF NOT EXISTS photos (
 CREATE INDEX IF NOT EXISTS idx_photos_folder ON photos(folder_id);
 CREATE INDEX IF NOT EXISTS idx_photos_taken ON photos(taken_at);
 CREATE INDEX IF NOT EXISTS idx_photos_folder_taken ON photos(folder_id, taken_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_photos_effective_time ON photos(COALESCE(taken_at, mtime) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_photos_folder_effective_time ON photos(folder_id, COALESCE(taken_at, mtime) DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_photos_folder_name ON photos(folder_id, filename COLLATE NOCASE, id);
+CREATE INDEX IF NOT EXISTS idx_photos_thumb_path ON photos(thumb_path);
 CREATE INDEX IF NOT EXISTS idx_photos_gps ON photos(gps_lat, gps_lng);
 CREATE INDEX IF NOT EXISTS idx_photos_rating ON photos(rating, favorite);
 `
 
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 3
 
 export function initDb(dbPath: string): void {
   db = new Database(dbPath)
@@ -180,13 +183,17 @@ function pushSearchClause(where: string[], params: Array<string | number>, searc
   params.push(like)
 }
 
-/** 构建过滤/搜索 WHERE 子句和参数（listPhotos 和 listGpsPhotos 共用） */
+/** 构建过滤/搜索 WHERE 子句和参数（listPhotos 和 listGpsPhotos 共用；folderId 为 null 表示全部相册总览） */
 function buildFilterWhere(
-  folderId: number,
+  folderId: number | null,
   opts: PhotoListOptions
 ): { whereSql: string; params: Array<string | number> } {
-  const where = ['folder_id = ?']
-  const params: Array<string | number> = [folderId]
+  const where: string[] = []
+  const params: Array<string | number> = []
+  if (folderId != null) {
+    where.push('folder_id = ?')
+    params.push(folderId)
+  }
   if (opts.favoriteOnly) {
     where.push('favorite = 1')
   }
@@ -199,7 +206,7 @@ function buildFilterWhere(
     params.push(opts.minRating)
   }
   pushSearchClause(where, params, opts.search)
-  return { whereSql: where.join(' AND '), params }
+  return { whereSql: where.length > 0 ? where.join(' AND ') : '1 = 1', params }
 }
 
 /** 运行时校验行是否为合法 Photo 对象 */
@@ -215,7 +222,7 @@ function asPhotos(rows: unknown[]): Photo[] {
 }
 
 export function listPhotos(
-  folderId: number,
+  folderId: number | null,
   offset: number,
   limit: number,
   opts: PhotoListOptions = {}
@@ -224,8 +231,8 @@ export function listPhotos(
   const safeLimit = Number.isFinite(limit) ? Math.min(1000, Math.max(1, Math.floor(limit))) : 120
   const { whereSql, params } = buildFilterWhere(folderId, opts)
   const orderMap: Record<SortBy, string> = {
-    taken_desc: 'taken_at DESC, id DESC',
-    taken_asc: 'taken_at ASC, id ASC',
+    taken_desc: 'COALESCE(taken_at, mtime) DESC, id DESC',
+    taken_asc: 'COALESCE(taken_at, mtime) ASC, id ASC',
     filename: 'filename COLLATE NOCASE ASC, id ASC'
   }
   const sortKey =
@@ -255,8 +262,8 @@ export function updateFavorite(id: number, favorite: boolean): void {
   db.prepare('UPDATE photos SET favorite = ? WHERE id = ?').run(favorite ? 1 : 0, id)
 }
 
-/** 地图视图：返回带 GPS 的照片（尊重过滤条件）+ 满足过滤条件的照片总数（用于统计无 GPS 数量） */
-export function listGpsPhotos(folderId: number, opts: PhotoListOptions = {}): GpsPhotoList {
+/** 地图视图：返回带 GPS 的照片（尊重过滤条件，folderId=null 表示总览）+ 满足过滤条件的照片总数 */
+export function listGpsPhotos(folderId: number | null, opts: PhotoListOptions = {}): GpsPhotoList {
   const { whereSql, params } = buildFilterWhere(folderId, opts)
 
   // photos：在过滤条件基础上再要求 GPS 非空

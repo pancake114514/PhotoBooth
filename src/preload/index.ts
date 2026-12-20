@@ -10,13 +10,15 @@ const api: Api = {
     rescan: (id: number) => ipcRenderer.invoke('folders:rescan', id),
     rescanAll: () => ipcRenderer.invoke('folders:rescanAll'),
     cancelScan: (id: number) => ipcRenderer.invoke('folders:cancelScan', id),
+    cancelAllScans: () => ipcRenderer.invoke('folders:cancelAllScans'),
     showContextMenu: (path: string, x: number, y: number) =>
       ipcRenderer.invoke('folders:context-menu', path, x, y)
   },
   photos: {
-    list: (folderId: number, offset: number, limit: number, opts?) =>
+    list: (folderId: number | null, offset: number, limit: number, opts?) =>
       ipcRenderer.invoke('photos:list', folderId, offset, limit, opts),
-    gpsList: (folderId: number, opts?) => ipcRenderer.invoke('photos:gpsList', folderId, opts),
+    gpsList: (folderId: number | null, opts?) =>
+      ipcRenderer.invoke('photos:gpsList', folderId, opts),
     setRating: (id: number, rating: number) => ipcRenderer.invoke('photos:setRating', id, rating),
     setFavorite: (id: number, favorite: boolean) =>
       ipcRenderer.invoke('photos:setFavorite', id, favorite),

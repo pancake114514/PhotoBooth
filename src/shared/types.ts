@@ -15,6 +15,9 @@ export const LAYOUT = {
   minHeight: 480
 } as const
 
+/** 侧边栏当前浏览作用域：'all' = 全部照片总览，number = 指定相册 ID，null = 尚未添加相册 */
+export type ActiveScope = 'all' | number | null
+
 export interface Folder {
   id: number
   path: string
@@ -186,17 +189,21 @@ export interface Api {
     /** 串行增量扫描全部已添加相册 */
     rescanAll: () => Promise<void>
     cancelScan: (id: number) => Promise<void>
+    /** 取消所有进行中及排队中的相册扫描 */
+    cancelAllScans: () => Promise<void>
     /** 右键相册：弹出系统上下文菜单（在资源管理器中打开） */
     showContextMenu: (path: string, x: number, y: number) => Promise<void>
   }
   photos: {
+    /** folderId 传 null 表示跨全部相册总览查询 */
     list: (
-      folderId: number,
+      folderId: number | null,
       offset: number,
       limit: number,
       opts?: PhotoListOptions
     ) => Promise<PhotoPage>
-    gpsList: (folderId: number, opts?: PhotoListOptions) => Promise<GpsPhotoList>
+    /** folderId 传 null 表示查询全部相册中带 GPS 的照片 */
+    gpsList: (folderId: number | null, opts?: PhotoListOptions) => Promise<GpsPhotoList>
     setRating: (id: number, rating: number) => Promise<void>
     setFavorite: (id: number, favorite: boolean) => Promise<void>
     /** 右键照片：弹出系统上下文菜单（在资源管理器中显示 / 用系统图片浏览器打开） */

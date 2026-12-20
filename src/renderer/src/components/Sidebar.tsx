@@ -1,12 +1,12 @@
-import type { Folder, ScanProgress } from '../../../shared/types'
+import type { ActiveScope, Folder, ScanProgress } from '../../../shared/types'
 import Icon from './Icons'
 
 interface Props {
   folders: Folder[]
-  activeId: number | null
+  activeScope: ActiveScope
   scanMap: Record<number, ScanProgress>
   collapsed: boolean
-  onSelect: (id: number) => void
+  onSelect: (scope: 'all' | number) => void
   onAdd: () => void
   onRemove: (id: number) => void
   onExpand: () => void
@@ -16,7 +16,7 @@ interface Props {
 
 function Sidebar({
   folders,
-  activeId,
+  activeScope,
   scanMap,
   collapsed,
   onSelect,
@@ -48,6 +48,8 @@ function Sidebar({
     )
   }
 
+  const totalPhotos = folders.reduce((sum, f) => sum + f.photoCount, 0)
+
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
@@ -66,6 +68,25 @@ function Sidebar({
             </button>
           </li>
         )}
+        {folders.length > 0 && (
+          <>
+            <li
+              className={`folder-item folder-overview${activeScope === 'all' ? ' active' : ''}`}
+              onClick={() => onSelect('all')}
+            >
+              <span className="folder-ic">
+                <Icon name="grid" size={16} />
+              </span>
+              <span className="folder-text">
+                <span className="folder-name">全部照片</span>
+              </span>
+              <span className="folder-meta">
+                <span className="folder-count-static">{totalPhotos} 张</span>
+              </span>
+            </li>
+            <li className="folder-divider" aria-hidden="true" />
+          </>
+        )}
         {folders.map((f) => {
           const scan = scanMap[f.id]
           const scanning = scan != null && (scan.phase === 'walking' || scan.phase === 'processing')
@@ -75,7 +96,7 @@ function Sidebar({
           return (
             <li
               key={f.id}
-              className={`folder-item${f.id === activeId ? ' active' : ''}`}
+              className={`folder-item${f.id === activeScope ? ' active' : ''}`}
               onClick={() => onSelect(f.id)}
               onContextMenu={(e) => {
                 e.preventDefault()

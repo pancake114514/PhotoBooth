@@ -214,6 +214,30 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 /** 进行中的缩略图生成任务（防止同一文件并发重复生成，如多个 <img> 同时请求缺失缓存） */
 const thumbTasks = new Map<string, Promise<ThumbResult>>()
 
+/** 按需缩略图生成并发限流：避免大量 <img> 同时触发几十上百个 sharp 任务导致排队超时裂图 */
+const MAX_THUMB_CONCURRENCY = 4
+let activeThumbWorkers = 0
+const thumbWaitQueue: Array<() => void> = []
+
+function acquireThumbSlot(): Promise<void> {
+  if (activeThumbWorkers < MAX_THUMB_CONCURRENCY) {
+    activeThumbWorkers++
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve) => {
+    thumbWaitQueue.push(() => {
+      activeThumbWorkers++
+      resolve()
+    })
+  })
+}
+
+function releaseThumbSlot(): void {
+  activeThumbWorkers--
+  const next = thumbWaitQueue.shift()
+  if (next) next()
+}
+
 /** 生成 JPEG 缩略图；失败（格式不支持、超时等）时返回 null，由前端回退到原图加载 */
 export function generateThumb(filePath: string): Promise<ThumbResult> {
   const thumbPath = thumbFileName(filePath)
@@ -221,7 +245,9 @@ export function generateThumb(filePath: string): Promise<ThumbResult> {
   if (running) return running
 
   const task = (async (): Promise<ThumbResult> => {
+    await acquireThumbSlot()
     try {
+      // 超时仅在真正拿到执行槽位后开始计时，避免排队等待时间被误算为单图解码超时
       const ext = extname(filePath).toLowerCase()
       // HEIC/HEIF：sharp（libvips）不带 libheif，用 libheif wasm 解码后交给 sharp 压缩
       if (ext === '.heic' || ext === '.heif') {
@@ -231,6 +257,7 @@ export function generateThumb(filePath: string): Promise<ThumbResult> {
     } catch {
       return { thumbPath: null, width: null, height: null }
     } finally {
+      releaseThumbSlot()
       thumbTasks.delete(thumbPath)
     }
   })()
