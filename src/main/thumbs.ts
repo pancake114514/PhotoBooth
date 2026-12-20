@@ -4,6 +4,7 @@ import { existsSync, mkdirSync } from 'fs'
 import { readFile, readdir, rename, stat, unlink } from 'fs/promises'
 import sharp from 'sharp'
 import heicDecode from 'heic-decode'
+import type { StorageStats } from '../shared/types'
 
 let thumbsDir = ''
 let previewsDir = ''
@@ -14,34 +15,40 @@ export function initThumbs(baseDir: string): void {
   previewsDir = join(baseDir, 'previews')
   mkdirSync(thumbsDir, { recursive: true })
   mkdirSync(previewsDir, { recursive: true })
-  // 启动时检查一次缓存容量，超限（>200MB）即按 LRU 清理最旧缓存
-  void maybeCleanCache()
 }
 
 export function getThumbsDir(): string {
   return thumbsDir
 }
 
-// ---------- 缓存清理 ----------
+// ---------- 缓存清理与统计 ----------
 
-/** 大图预览缓存容量上限：200MB（缩略图不做容量清理，仅孤儿清理） */
-const CACHE_LIMIT = 200 * 1024 * 1024
-/** 低于该水位即停止删除（留出余量，避免频繁触发清理） */
-const CACHE_LOW_WATER = 180 * 1024 * 1024
+/** 大图预览缓存容量上限（字节，可通过设置动态调整；缩略图不做容量自动清理） */
+let cacheLimitBytes = 200 * 1024 * 1024
 /** 两次清理检查的最小间隔：避免每次生成缓存都全目录扫描 */
 const CLEAN_INTERVAL = 30_000
 let lastCleanAt = 0
 let cleaning: Promise<void> | null = null
 
+/** 设置大图预览缓存上限（MB）并立即检查清理 */
+export function setPreviewCacheLimitMb(mb: number): void {
+  if (!Number.isFinite(mb) || mb <= 0) return
+  cacheLimitBytes = Math.round(mb * 1024 * 1024)
+  maybeCleanCache(true)
+}
+
 /**
- * 检查大图预览缓存总大小，超过上限时按 mtime 从旧到新删除文件，直到低于低水位。
- * 节流 + 单飞：最多 30s 检查一次，并发调用复用同一任务。
+ * 检查大图预览缓存总大小，超过上限时按 mtime 从旧到新删除文件，直到低于 90% 低水位。
+ * 节流 + 单飞：默认最多 30s 检查一次，force=true 时立即触发（如用户调低上限）。
  */
-function maybeCleanCache(): void {
+function maybeCleanCache(force = false): void {
+  if (!previewsDir) return
   const now = Date.now()
-  if (now - lastCleanAt < CLEAN_INTERVAL) return
+  if (!force && now - lastCleanAt < CLEAN_INTERVAL) return
   lastCleanAt = now
   if (cleaning) return
+  const limit = cacheLimitBytes
+  const lowWater = Math.round(limit * 0.9)
   cleaning = (async () => {
     try {
       const files: Array<{ path: string; size: number; mtime: number }> = []
@@ -53,6 +60,7 @@ function maybeCleanCache(): void {
         return // 目录不存在（尚未初始化）时跳过
       }
       for (const name of names) {
+        if (name.endsWith('.tmp')) continue
         const full = join(previewsDir, name)
         try {
           const st = await stat(full)
@@ -63,12 +71,12 @@ function maybeCleanCache(): void {
           // 文件已被删除/占用：忽略
         }
       }
-      if (total <= CACHE_LIMIT) return
+      if (total <= limit) return
       // LRU：按 mtime 升序（最旧的先删）
       files.sort((a, b) => a.mtime - b.mtime)
       let removed = 0
       for (const f of files) {
-        if (total - removed <= CACHE_LOW_WATER) break
+        if (total - removed <= lowWater) break
         try {
           await unlink(f.path)
           removed += f.size
@@ -78,13 +86,85 @@ function maybeCleanCache(): void {
       }
       if (removed > 0) {
         console.log(
-          `[cache] 预览缓存超出 ${CACHE_LIMIT / 1024 / 1024}MB 上限，清理 ${Math.round(removed / 1024)}KB 最旧缓存`
+          `[cache] 预览缓存超出 ${Math.round(limit / 1024 / 1024)}MB 上限，清理 ${Math.round(removed / 1024)}KB 最旧缓存`
         )
       }
     } finally {
       cleaning = null
     }
   })()
+}
+
+async function measureDir(dir: string): Promise<{ bytes: number; count: number }> {
+  if (!dir) return { bytes: 0, count: 0 }
+  let names: string[]
+  try {
+    names = await readdir(dir)
+  } catch {
+    return { bytes: 0, count: 0 }
+  }
+  let bytes = 0
+  let count = 0
+  for (const name of names) {
+    if (name.endsWith('.tmp')) continue
+    try {
+      const st = await stat(join(dir, name))
+      if (st.isFile()) {
+        bytes += st.size
+        count++
+      }
+    } catch {
+      // 忽略并发删除
+    }
+  }
+  return { bytes, count }
+}
+
+/** 统计缩略图缓存、预览缓存与索引数据库的磁盘占用 */
+export async function getStorageStats(dbPath: string): Promise<StorageStats> {
+  const [thumbs, previews] = await Promise.all([measureDir(thumbsDir), measureDir(previewsDir)])
+  let dbBytes = 0
+  for (const p of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    try {
+      const st = await stat(p)
+      if (st.isFile()) dbBytes += st.size
+    } catch {
+      // WAL/SHM 文件可能不存在
+    }
+  }
+  return {
+    thumbsBytes: thumbs.bytes,
+    thumbsCount: thumbs.count,
+    previewsBytes: previews.bytes,
+    previewsCount: previews.count,
+    dbBytes
+  }
+}
+
+async function clearDirSafe(dir: string, activeKeys: ReadonlySet<string>): Promise<void> {
+  if (!dir) return
+  let names: string[]
+  try {
+    names = await readdir(dir)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    if (name.endsWith('.tmp') || activeKeys.has(name)) continue
+    await unlink(join(dir, name)).catch(() => {
+      // 文件占用或已删除：忽略
+    })
+  }
+}
+
+/** 清空大图预览缓存（避开正在生成的临时/活跃文件） */
+export async function clearPreviewsCache(): Promise<void> {
+  await clearDirSafe(previewsDir, new Set(previewTasks.keys()))
+}
+
+/** 清空缩略图缓存（不影响数据库评分收藏，前端访问时按需自动重建） */
+export async function clearThumbsCache(): Promise<void> {
+  await clearDirSafe(thumbsDir, new Set(thumbTasks.keys()))
 }
 
 /**

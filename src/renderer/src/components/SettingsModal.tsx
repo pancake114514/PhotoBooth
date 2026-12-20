@@ -1,24 +1,36 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   AppSettings,
-  BasemapId,
+  AutoScanMode,
+  DefaultBasemapMode,
+  LightboxDoubleClickMode,
   LightboxSidePanelMode,
   LightboxWheelMode,
   OsmProxyMode,
+  PreviewCacheLimitMb,
   SettingsUpdateResult,
-  SlideshowInterval
+  SlideshowInterval,
+  StorageStats
 } from '../../../shared/types'
+import { formatBytes } from '../utils/format'
 import Icon from './Icons'
 
 interface Props {
   settings: AppSettings
   onUpdate: (patch: Partial<AppSettings>) => Promise<SettingsUpdateResult>
+  /** 导入备份后刷新当前相册视图 */
+  onDataImported: () => void
   onClose: () => void
 }
 
 const WHEEL_OPTIONS: Array<{ value: LightboxWheelMode; label: string }> = [
   { value: 'navigate', label: '翻页' },
   { value: 'zoom', label: '缩放' }
+]
+
+const DOUBLE_CLICK_OPTIONS: Array<{ value: LightboxDoubleClickMode; label: string }> = [
+  { value: 'fullscreen', label: '切换全屏' },
+  { value: 'actual', label: '切换 1:1' }
 ]
 
 const INTERVAL_OPTIONS: Array<{ value: SlideshowInterval; label: string }> = [
@@ -34,11 +46,18 @@ const SIDE_PANEL_OPTIONS: Array<{ value: LightboxSidePanelMode; label: string }>
   { value: 'remember', label: '记住上次' }
 ]
 
-const BASEMAP_OPTIONS: Array<{ value: BasemapId; label: string }> = [
+const AUTO_SCAN_OPTIONS: Array<{ value: AutoScanMode; label: string }> = [
+  { value: 'off', label: '关闭' },
+  { value: 'active', label: '当前相册' },
+  { value: 'all', label: '全部相册' }
+]
+
+const BASEMAP_OPTIONS: Array<{ value: DefaultBasemapMode; label: string }> = [
   { value: 'amap', label: '高德' },
   { value: 'amap-sat', label: '卫星' },
   { value: 'osm', label: 'OSM' },
-  { value: 'arcgis', label: 'ArcGIS' }
+  { value: 'arcgis', label: 'ArcGIS' },
+  { value: 'remember', label: '记住上次' }
 ]
 
 const PROXY_MODE_OPTIONS: Array<{ value: OsmProxyMode; label: string }> = [
@@ -46,15 +65,43 @@ const PROXY_MODE_OPTIONS: Array<{ value: OsmProxyMode; label: string }> = [
   { value: 'custom', label: '自定义代理' }
 ]
 
-/** 设置弹窗：浏览与看图偏好、地图默认底图与 OSM 独立代理 */
-function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Element {
+const CACHE_LIMIT_OPTIONS: Array<{ value: PreviewCacheLimitMb; label: string }> = [
+  { value: 200, label: '200 MB' },
+  { value: 500, label: '500 MB' },
+  { value: 1024, label: '1 GB' }
+]
+
+/** 设置弹窗：浏览与看图偏好、启动自动扫描、地图默认底图/OSM 代理、存储缓存与备份 */
+function SettingsModal({ settings, onUpdate, onDataImported, onClose }: Props): React.JSX.Element {
   // draftProxy 为 null 时跟随外部 settings.osmProxyUrl，避免启动异步加载设置后输入框滞后
   const [draftProxy, setDraftProxy] = useState<string | null>(null)
   const proxyInput = draftProxy ?? settings.osmProxyUrl
   const [proxyError, setProxyError] = useState<string | null>(null)
   const [proxySaved, setProxySaved] = useState(false)
   const [savingProxy, setSavingProxy] = useState(false)
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null)
+  const [storageBusy, setStorageBusy] = useState<
+    null | 'previews' | 'thumbs' | 'export' | 'import'
+  >(null)
+  const [storageMsg, setStorageMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const modalRef = useRef<HTMLDivElement>(null)
+
+  const refreshStats = useCallback(async (): Promise<void> => {
+    try {
+      const stats = await window.api.storage.stats()
+      setStorageStats(stats)
+    } catch {
+      // 忽略统计失败
+    }
+  }, [])
+
+  // 打开弹窗时异步拉取缓存与数据库体积统计
+  useEffect(() => {
+    const id = setTimeout(() => {
+      void refreshStats()
+    }, 0)
+    return () => clearTimeout(id)
+  }, [refreshStats])
 
   // 打开时聚焦弹窗、支持 Esc 关闭与 Tab 焦点陷阱，关闭后归还焦点
   useEffect(() => {
@@ -155,6 +202,80 @@ function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Elemen
     }
   }
 
+  const handleClearPreviews = async (): Promise<void> => {
+    setStorageBusy('previews')
+    setStorageMsg(null)
+    try {
+      const next = await window.api.storage.clearPreviews()
+      setStorageStats(next)
+      setStorageMsg({ kind: 'ok', text: '已清空 HEIC 大图预览缓存' })
+    } catch {
+      setStorageMsg({ kind: 'error', text: '清空预览缓存失败' })
+    } finally {
+      setStorageBusy(null)
+    }
+  }
+
+  const handleClearThumbs = async (): Promise<void> => {
+    setStorageBusy('thumbs')
+    setStorageMsg(null)
+    try {
+      const next = await window.api.storage.clearThumbs()
+      setStorageStats(next)
+      setStorageMsg({ kind: 'ok', text: '已清空缩略图缓存，浏览照片时将按需自动重建' })
+    } catch {
+      setStorageMsg({ kind: 'error', text: '清空缩略图缓存失败' })
+    } finally {
+      setStorageBusy(null)
+    }
+  }
+
+  const handleExportUserData = async (): Promise<void> => {
+    setStorageBusy('export')
+    setStorageMsg(null)
+    try {
+      const res = await window.api.storage.exportUserData()
+      if (res.canceled) return
+      if (res.error) {
+        setStorageMsg({ kind: 'error', text: res.error })
+      } else {
+        setStorageMsg({ kind: 'ok', text: `已导出 ${res.count ?? 0} 条评分/收藏记录` })
+      }
+    } catch {
+      setStorageMsg({ kind: 'error', text: '导出备份失败' })
+    } finally {
+      setStorageBusy(null)
+    }
+  }
+
+  const handleImportUserData = async (): Promise<void> => {
+    setStorageBusy('import')
+    setStorageMsg(null)
+    try {
+      const res = await window.api.storage.importUserData()
+      if (res.canceled) return
+      if (res.error) {
+        setStorageMsg({ kind: 'error', text: res.error })
+      } else {
+        const matched = res.matched ?? 0
+        const total = res.total ?? 0
+        setStorageMsg({
+          kind: 'ok',
+          text:
+            matched < total
+              ? `已恢复 ${matched} / ${total} 条记录（其余路径尚未在当前相册索引中）`
+              : `已恢复全部 ${matched} 条评分/收藏记录`
+        })
+        if (matched > 0) onDataImported()
+        void refreshStats()
+      }
+    } catch {
+      setStorageMsg({ kind: 'error', text: '导入备份失败' })
+    } finally {
+      setStorageBusy(null)
+    }
+  }
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
@@ -201,6 +322,31 @@ function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Elemen
                     aria-checked={settings.lightboxWheelMode === o.value}
                     className={settings.lightboxWheelMode === o.value ? 'on' : ''}
                     onClick={() => void onUpdate({ lightboxWheelMode: o.value })}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>大图双击行为</span>
+                <span className="settings-desc">
+                  {settings.lightboxDoubleClick === 'fullscreen'
+                    ? '双击图片切换窗口全屏'
+                    : '双击图片在适应窗口与 1:1 原始尺寸之间切换'}
+                </span>
+              </div>
+              <div className="seg" role="radiogroup" aria-label="大图双击行为">
+                {DOUBLE_CLICK_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.lightboxDoubleClick === o.value}
+                    className={settings.lightboxDoubleClick === o.value ? 'on' : ''}
+                    onClick={() => void onUpdate({ lightboxDoubleClick: o.value })}
                   >
                     {o.label}
                   </button>
@@ -260,6 +406,31 @@ function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Elemen
                     aria-checked={settings.lightboxSidePanelMode === o.value}
                     className={settings.lightboxSidePanelMode === o.value ? 'on' : ''}
                     onClick={() => void onUpdate({ lightboxSidePanelMode: o.value })}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="settings-section">
+            <h3 className="settings-section-title">相册与扫描</h3>
+
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>启动时自动增量扫描</span>
+                <span className="settings-desc">仅处理新增或变动的文件，未变化照片自动跳过</span>
+              </div>
+              <div className="seg" role="radiogroup" aria-label="启动时自动增量扫描">
+                {AUTO_SCAN_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.autoScanOnStartup === o.value}
+                    className={settings.autoScanOnStartup === o.value ? 'on' : ''}
+                    onClick={() => void onUpdate({ autoScanOnStartup: o.value })}
                   >
                     {o.label}
                   </button>
@@ -357,6 +528,127 @@ function SettingsModal({ settings, onUpdate, onClose }: Props): React.JSX.Elemen
                 )}
               </div>
             )}
+          </section>
+
+          <section className="settings-section">
+            <h3 className="settings-section-title">存储与数据</h3>
+
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>预览缓存上限</span>
+                <span className="settings-desc">
+                  HEIC 全分辨率解码缓存容量上限，超限时自动按最旧清理
+                </span>
+              </div>
+              <div className="seg" role="radiogroup" aria-label="预览缓存上限">
+                {CACHE_LIMIT_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.previewCacheLimitMb === o.value}
+                    className={settings.previewCacheLimitMb === o.value ? 'on' : ''}
+                    onClick={() => {
+                      void onUpdate({ previewCacheLimitMb: o.value }).then(() => {
+                        setTimeout(() => void refreshStats(), 300)
+                      })
+                    }}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="settings-storage-box">
+              <div className="settings-storage-item">
+                <div className="settings-label">
+                  <span>缩略图缓存</span>
+                  <span className="settings-desc">
+                    {storageStats
+                      ? `${storageStats.thumbsCount} 张 · ${formatBytes(storageStats.thumbsBytes)}`
+                      : '统计中…'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn settings-btn-sm"
+                  disabled={storageBusy !== null || !storageStats || storageStats.thumbsCount === 0}
+                  onClick={() => void handleClearThumbs()}
+                >
+                  {storageBusy === 'thumbs' ? '清理中…' : '清空'}
+                </button>
+              </div>
+
+              <div className="settings-storage-item">
+                <div className="settings-label">
+                  <span>HEIC 预览缓存</span>
+                  <span className="settings-desc">
+                    {storageStats
+                      ? `${storageStats.previewsCount} 张 · ${formatBytes(storageStats.previewsBytes)}`
+                      : '统计中…'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn settings-btn-sm"
+                  disabled={
+                    storageBusy !== null || !storageStats || storageStats.previewsCount === 0
+                  }
+                  onClick={() => void handleClearPreviews()}
+                >
+                  {storageBusy === 'previews' ? '清理中…' : '清空'}
+                </button>
+              </div>
+
+              <div className="settings-storage-item">
+                <div className="settings-label">
+                  <span>索引数据库</span>
+                  <span className="settings-desc">
+                    {storageStats
+                      ? `${formatBytes(storageStats.dbBytes)}（含评分、收藏与 EXIF 索引）`
+                      : '统计中…'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn settings-btn-sm"
+                  disabled={storageBusy !== null}
+                  onClick={() => void window.api.storage.openDataDir()}
+                >
+                  打开目录
+                </button>
+              </div>
+
+              <div className="settings-storage-actions">
+                <button
+                  type="button"
+                  className="btn settings-btn-sm"
+                  disabled={storageBusy !== null}
+                  onClick={() => void handleExportUserData()}
+                >
+                  {storageBusy === 'export' ? '导出中…' : '导出评分与收藏'}
+                </button>
+                <button
+                  type="button"
+                  className="btn settings-btn-sm"
+                  disabled={storageBusy !== null}
+                  onClick={() => void handleImportUserData()}
+                >
+                  {storageBusy === 'import' ? '导入中…' : '导入备份'}
+                </button>
+              </div>
+
+              {storageMsg && (
+                <p
+                  className={`settings-hint ${
+                    storageMsg.kind === 'error' ? 'settings-hint-error' : 'settings-hint-ok'
+                  }`}
+                >
+                  {storageMsg.text}
+                </p>
+              )}
+            </div>
           </section>
         </div>
       </div>

@@ -61,6 +61,9 @@ export interface ScanProgress {
 /** 大图滚轮行为：翻页（Ctrl+滚轮缩放） / 直接缩放（方向键翻页） */
 export type LightboxWheelMode = 'navigate' | 'zoom'
 
+/** 大图双击行为：切换全屏 / 切换 1:1 原始尺寸 */
+export type LightboxDoubleClickMode = 'fullscreen' | 'actual'
+
 /** 幻灯片播放间隔（ms） */
 export type SlideshowInterval = 2000 | 3000 | 5000 | 8000
 
@@ -70,35 +73,75 @@ export type LightboxSidePanelMode = 'open' | 'closed' | 'remember'
 /** 地图底图标识 */
 export type BasemapId = 'amap' | 'amap-sat' | 'osm' | 'arcgis'
 
+/** 地图默认底图模式：固定某张底图，或记住上次在地图中选择的底图 */
+export type DefaultBasemapMode = BasemapId | 'remember'
+
 /** OSM 底图代理模式：跟随系统 / 独立自定义代理 */
 export type OsmProxyMode = 'system' | 'custom'
 
+/** 启动时自动增量扫描策略 */
+export type AutoScanMode = 'off' | 'active' | 'all'
+
+/** 大图预览缓存容量上限（MB） */
+export type PreviewCacheLimitMb = 200 | 500 | 1024
+
 export interface AppSettings {
   lightboxWheelMode: LightboxWheelMode
+  lightboxDoubleClick: LightboxDoubleClickMode
   slideshowInterval: SlideshowInterval
   slideshowLoop: boolean
   lightboxSidePanelMode: LightboxSidePanelMode
   /** 记住的上次信息栏开关状态（lightboxSidePanelMode === 'remember' 时使用） */
   lightboxSideOpen: boolean
-  defaultBasemap: BasemapId
+  defaultBasemap: DefaultBasemapMode
+  /** 记住的上次地图底图（defaultBasemap === 'remember' 时使用） */
+  lastBasemap: BasemapId
   osmProxyMode: OsmProxyMode
   /** OSM 自定义代理地址，如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080 */
   osmProxyUrl: string
+  autoScanOnStartup: AutoScanMode
+  previewCacheLimitMb: PreviewCacheLimitMb
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   lightboxWheelMode: 'navigate',
+  lightboxDoubleClick: 'fullscreen',
   slideshowInterval: 3000,
   slideshowLoop: false,
   lightboxSidePanelMode: 'open',
   lightboxSideOpen: true,
   defaultBasemap: 'amap',
+  lastBasemap: 'amap',
   osmProxyMode: 'system',
-  osmProxyUrl: ''
+  osmProxyUrl: '',
+  autoScanOnStartup: 'off',
+  previewCacheLimitMb: 200
 }
 
 export interface SettingsUpdateResult {
   settings: AppSettings
+  error?: string
+}
+
+export interface StorageStats {
+  thumbsBytes: number
+  thumbsCount: number
+  previewsBytes: number
+  previewsCount: number
+  dbBytes: number
+}
+
+export interface BackupExportResult {
+  canceled?: boolean
+  count?: number
+  filePath?: string
+  error?: string
+}
+
+export interface BackupImportResult {
+  canceled?: boolean
+  matched?: number
+  total?: number
   error?: string
 }
 
@@ -135,6 +178,8 @@ export interface Api {
     add: () => Promise<Folder | null>
     remove: (id: number) => Promise<boolean>
     rescan: (id: number) => Promise<void>
+    /** 串行增量扫描全部已添加相册 */
+    rescanAll: () => Promise<void>
     cancelScan: (id: number) => Promise<void>
     /** 右键相册：弹出系统上下文菜单（在资源管理器中打开） */
     showContextMenu: (path: string, x: number, y: number) => Promise<void>
@@ -169,6 +214,14 @@ export interface Api {
   settings: {
     get: () => Promise<AppSettings>
     update: (patch: Partial<AppSettings>) => Promise<SettingsUpdateResult>
+  }
+  storage: {
+    stats: () => Promise<StorageStats>
+    clearPreviews: () => Promise<StorageStats>
+    clearThumbs: () => Promise<StorageStats>
+    openDataDir: () => Promise<void>
+    exportUserData: () => Promise<BackupExportResult>
+    importUserData: () => Promise<BackupImportResult>
   }
   onScanProgress: (cb: (p: ScanProgress) => void) => () => void
 }

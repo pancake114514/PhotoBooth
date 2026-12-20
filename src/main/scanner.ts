@@ -7,6 +7,7 @@ import { generateThumb, getThumbsDir, removeCacheFiles } from './thumbs'
 import {
   flushScanBatch,
   getExistingRecords,
+  getFolder,
   scanAbort,
   scanBegin,
   scanEnd,
@@ -95,6 +96,15 @@ export function scanFolder(folderId: number, dir: string): Promise<void> {
   })
   scanPromises.set(folderId, task)
   return task
+}
+
+/** 串行扫描多个相册（用于启动时自动增量扫描全部相册，避免并发打满磁盘与 CPU） */
+export async function scanFoldersSequential(folderIds: number[]): Promise<void> {
+  for (const id of folderIds) {
+    const folder = getFolder(id)
+    if (!folder) continue // 排队期间可能已被移除
+    await scanFolder(folder.id, folder.path)
+  }
 }
 
 async function runScan(folderId: number, dir: string): Promise<void> {

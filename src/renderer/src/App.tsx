@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS,
   LAYOUT,
   type AppSettings,
+  type BasemapId,
   type Folder,
   type Photo,
   type PhotoListOptions,
@@ -199,6 +200,7 @@ function App(): React.JSX.Element {
 
   const loadSeq = useRef(0) // 列表请求序号，防止快速切换时的竞态
   const gpsSeq = useRef(0) // 地图 GPS 请求序号，防止快速切换时的竞态
+  const autoScanRanRef = useRef(false) // 启动自动增量扫描每会话只触发一次
   const lastMinWidthRef = useRef<number | null>(null)
   const activeIdRef = useRef<number | null>(null)
   useEffect(() => {
@@ -241,14 +243,35 @@ function App(): React.JSX.Element {
     )
   }, [])
 
-  // 初始加载：微任务排程，避免 effect 内同步 setState
+  // 初始加载：并发读取相册与设置，并按 autoScanOnStartup 触发一次启动期增量扫描
   useEffect(() => {
+    let cancelled = false
     const id = setTimeout(() => {
-      void refreshFolders()
-      void window.api.settings.get().then(setSettings)
+      void Promise.all([window.api.folders.list(), window.api.settings.get()]).then(
+        ([list, loadedSettings]) => {
+          if (cancelled) return
+          setFolders(list)
+          setSettings(loadedSettings)
+          const initialActive = list[0]?.id ?? null
+          setActiveId((cur) =>
+            cur != null && list.some((f) => f.id === cur) ? cur : initialActive
+          )
+          if (!autoScanRanRef.current && list.length > 0) {
+            autoScanRanRef.current = true
+            if (loadedSettings.autoScanOnStartup === 'active' && initialActive != null) {
+              void window.api.folders.rescan(initialActive)
+            } else if (loadedSettings.autoScanOnStartup === 'all') {
+              void window.api.folders.rescanAll()
+            }
+          }
+        }
+      )
     }, 0)
-    return () => clearTimeout(id)
-  }, [refreshFolders])
+    return () => {
+      cancelled = true
+      clearTimeout(id)
+    }
+  }, [])
 
   const loadPage = useCallback(async (folderId: number, offset: number, append: boolean) => {
     const seq = ++loadSeq.current
@@ -477,6 +500,14 @@ function App(): React.JSX.Element {
     void window.api.settings.update({ lightboxSideOpen: open })
   }, [])
 
+  const handleBasemapChange = useCallback((id: BasemapId): void => {
+    setSettings((cur) => (cur.lastBasemap === id ? cur : { ...cur, lastBasemap: id }))
+    void window.api.settings.update({ lastBasemap: id })
+  }, [])
+
+  const effectiveBasemap: BasemapId =
+    settings.defaultBasemap === 'remember' ? settings.lastBasemap : settings.defaultBasemap
+
   const activeFolder = folders.find((f) => f.id === activeId) ?? null
   const activeScan = activeId != null ? scanMap[activeId] : undefined
   const isScanning =
@@ -661,8 +692,9 @@ function App(): React.JSX.Element {
               <MapView
                 photos={gpsPhotos}
                 total={gpsTotal}
-                defaultBasemap={settings.defaultBasemap}
+                defaultBasemap={effectiveBasemap}
                 osmProxyVersion={osmProxyVersion}
+                onBasemapChange={handleBasemapChange}
                 onOpenPhoto={(p) => {
                   // 用全部带 GPS 照片作为大图列表，保证左右切换可用
                   const i = gpsPhotos.findIndex((x) => x.id === p.id)
@@ -691,6 +723,7 @@ function App(): React.JSX.Element {
             total={lightbox.source === 'grid' ? total : gpsPhotos.length}
             onLoadMore={lightbox.source === 'grid' ? loadMore : undefined}
             wheelMode={settings.lightboxWheelMode}
+            doubleClickMode={settings.lightboxDoubleClick}
             slideshowInterval={settings.slideshowInterval}
             slideshowLoop={settings.slideshowLoop}
             initialSideOpen={initialSideOpen}
@@ -706,6 +739,7 @@ function App(): React.JSX.Element {
         <SettingsModal
           settings={settings}
           onUpdate={handleUpdateSettings}
+          onDataImported={reloadActive}
           onClose={() => setSettingsOpen(false)}
         />
       )}

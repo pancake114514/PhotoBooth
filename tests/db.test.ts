@@ -4,13 +4,16 @@ import {
   addFolder,
   closeDb,
   countPhotos,
+  exportUserMeta,
   findNestedFolderConflict,
   flushScanBatch,
   hasFolderPath,
   hasPhotoPath,
+  importUserMeta,
   initDb,
   listGpsPhotos,
   listPhotos,
+  parseBackupPayload,
   removeFolder,
   scanAbort,
   scanBegin,
@@ -154,5 +157,46 @@ describe('db module', () => {
     flushScanBatch(folder.id, [], [p1])
     expect(scanEnd(folder.id)).toEqual([p2])
     expect(countPhotos(folder.id)).toBe(1)
+  })
+
+  it('支持评分与收藏的导出、备份校验与批量恢复', () => {
+    const dir = join('/photos', 'backup-test')
+    const folder = addFolder(dir, 'backup-test')
+    const p1 = join(dir, 'a.jpg')
+    const p2 = join(dir, 'b.jpg')
+    const missing = join(dir, 'not-indexed.jpg')
+
+    scanBegin(folder.id)
+    flushScanBatch(folder.id, [makePhoto(folder.id, p1), makePhoto(folder.id, p2)], [p1, p2])
+    scanEnd(folder.id)
+
+    const { photos } = listPhotos(folder.id, 0, 10, { sortBy: 'filename' })
+    updateRating(photos[0].id, 4)
+    updateFavorite(photos[0].id, true)
+
+    const exported = exportUserMeta()
+    expect(exported).toEqual([{ path: p1, filename: 'a.jpg', rating: 4, favorite: true }])
+
+    // 校验非法备份结构
+    expect('error' in parseBackupPayload(null)).toBe(true)
+    expect('error' in parseBackupPayload({ version: 2, items: [] })).toBe(true)
+
+    // 校验并导入备份（含未索引路径与越界评分）
+    const parsed = parseBackupPayload({
+      version: 1,
+      items: [
+        { path: p2, rating: 9, favorite: 1 },
+        { path: missing, rating: 3, favorite: false },
+        { path: '', rating: 2, favorite: true }
+      ]
+    })
+    expect('error' in parsed).toBe(false)
+    if (!('error' in parsed)) {
+      const res = importUserMeta(parsed.items)
+      expect(res).toEqual({ matched: 1, total: 2 })
+      const updated = listPhotos(folder.id, 0, 10, { sortBy: 'filename' }).photos[1]
+      expect(updated.rating).toBe(5)
+      expect(updated.favorite).toBe(1)
+    }
   })
 })

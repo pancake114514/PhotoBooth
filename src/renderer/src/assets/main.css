@@ -1324,7 +1324,7 @@
 }
 
 .settings-modal {
-  width: 540px;
+  width: 580px;
   max-width: calc(100vw - 32px);
   max-height: calc(100vh - 48px);
   display: flex;
@@ -1489,4 +1489,35 @@
 
 .settings-hint-ok {
   color: #5ac8fa;
+}
+
+.settings-storage-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+
+.settings-storage-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-storage-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-btn-sm {
+  height: 26px;
+  padding: 0 11px;
+  font-size: 12px;
 }

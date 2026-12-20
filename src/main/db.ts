@@ -414,3 +414,74 @@ export function scanAbort(folderId: number): void {
     // tmp_scan 尚未创建时忽略
   }
 }
+
+// ---------- 用户数据备份（评分与收藏） ----------
+
+export interface UserPhotoMeta {
+  path: string
+  filename: string
+  rating: number
+  favorite: boolean
+}
+
+export interface BackupImportItem {
+  path: string
+  rating: number
+  favorite: boolean
+}
+
+/** 导出所有已评分或已收藏的照片元数据 */
+export function exportUserMeta(): UserPhotoMeta[] {
+  const rows = db
+    .prepare(
+      'SELECT path, filename, rating, favorite FROM photos WHERE rating > 0 OR favorite = 1 ORDER BY path'
+    )
+    .all() as Array<{ path: string; filename: string; rating: number; favorite: number }>
+  return rows.map((r) => ({
+    path: r.path,
+    filename: r.filename,
+    rating: Math.max(0, Math.min(5, Math.round(r.rating))),
+    favorite: r.favorite === 1
+  }))
+}
+
+/** 校验并解析备份 JSON 内容 */
+export function parseBackupPayload(
+  raw: unknown
+): { items: BackupImportItem[] } | { error: string } {
+  if (!raw || typeof raw !== 'object') {
+    return { error: '备份文件格式无效：根节点必须是 JSON 对象' }
+  }
+  const obj = raw as Record<string, unknown>
+  if (obj.version !== 1 || !Array.isArray(obj.items)) {
+    return { error: '不支持的备份文件格式或版本（需 version: 1 且包含 items 数组）' }
+  }
+  const items: BackupImportItem[] = []
+  for (const entry of obj.items) {
+    if (!entry || typeof entry !== 'object') continue
+    const e = entry as Record<string, unknown>
+    if (typeof e.path !== 'string' || !e.path.trim()) continue
+    const rawRating = typeof e.rating === 'number' && Number.isFinite(e.rating) ? e.rating : 0
+    const rating = Math.max(0, Math.min(5, Math.round(rawRating)))
+    const favorite = e.favorite === true || e.favorite === 1
+    items.push({ path: e.path, rating, favorite })
+  }
+  return { items }
+}
+
+/** 按文件路径批量恢复评分与收藏（单事务提交） */
+export function importUserMeta(items: BackupImportItem[]): { matched: number; total: number } {
+  const stmt = db.prepare('UPDATE photos SET rating = ?, favorite = ? WHERE path = ?')
+  const tx = db.transaction((list: BackupImportItem[]): number => {
+    let matched = 0
+    for (const item of list) {
+      const rating = Math.max(0, Math.min(5, Math.round(item.rating)))
+      const fav = item.favorite ? 1 : 0
+      const info = stmt.run(rating, fav, item.path)
+      if (info.changes > 0) matched++
+    }
+    return matched
+  })
+  const matched = tx(items)
+  return { matched, total: items.length }
+}

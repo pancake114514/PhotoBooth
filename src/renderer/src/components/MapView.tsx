@@ -66,10 +66,12 @@ interface MapViewProps {
   photos: Photo[]
   /** 文件夹照片总数（含无 GPS），用于提示未显示数量 */
   total: number
-  /** 设置项中的默认底图 */
+  /** 设置项解析后的初始底图 */
   defaultBasemap: BasemapId
   /** OSM 代理变更计数：变化时重载 OSM 瓦片 */
   osmProxyVersion: number
+  /** 用户在地图内手动切换底图时通知外层记住 */
+  onBasemapChange: (id: BasemapId) => void
   onOpenPhoto: (photo: Photo) => void
 }
 
@@ -175,6 +177,7 @@ function MapView({
   total,
   defaultBasemap,
   osmProxyVersion,
+  onBasemapChange,
   onOpenPhoto
 }: MapViewProps): React.JSX.Element {
   // 记录用户在地图内手动切换的底图；当设置中的默认底图变更时自动同步到新默认底图
@@ -202,7 +205,10 @@ function MapView({
             key={b.id}
             className={b.id === basemapId ? 'on' : ''}
             title={b.name}
-            onClick={() => setOverride({ base: defaultBasemap, id: b.id })}
+            onClick={() => {
+              setOverride({ base: defaultBasemap, id: b.id })
+              onBasemapChange(b.id)
+            }}
           >
             {b.name}
           </button>

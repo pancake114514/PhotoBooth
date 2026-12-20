@@ -8,6 +8,7 @@ const api: Api = {
     add: () => ipcRenderer.invoke('folders:add'),
     remove: (id: number) => ipcRenderer.invoke('folders:remove', id),
     rescan: (id: number) => ipcRenderer.invoke('folders:rescan', id),
+    rescanAll: () => ipcRenderer.invoke('folders:rescanAll'),
     cancelScan: (id: number) => ipcRenderer.invoke('folders:cancelScan', id),
     showContextMenu: (path: string, x: number, y: number) =>
       ipcRenderer.invoke('folders:context-menu', path, x, y)
@@ -39,6 +40,14 @@ const api: Api = {
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     update: (patch) => ipcRenderer.invoke('settings:update', patch)
+  },
+  storage: {
+    stats: () => ipcRenderer.invoke('storage:stats'),
+    clearPreviews: () => ipcRenderer.invoke('storage:clearPreviews'),
+    clearThumbs: () => ipcRenderer.invoke('storage:clearThumbs'),
+    openDataDir: () => ipcRenderer.invoke('storage:openDataDir'),
+    exportUserData: () => ipcRenderer.invoke('storage:exportUserData'),
+    importUserData: () => ipcRenderer.invoke('storage:importUserData')
   },
   onScanProgress: (cb) => {
     const listener = (_e: Electron.IpcRendererEvent, p: Parameters<typeof cb>[0]): void => cb(p)

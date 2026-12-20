@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { LightboxWheelMode, Photo, SlideshowInterval } from '../../../shared/types'
+import type {
+  LightboxDoubleClickMode,
+  LightboxWheelMode,
+  Photo,
+  SlideshowInterval
+} from '../../../shared/types'
 import LightboxSidePanel from './LightboxSidePanel'
 import Icon from './Icons'
 
@@ -12,6 +17,8 @@ interface Props {
   onLoadMore?: () => void
   /** 滚轮行为：翻页（Ctrl+滚轮缩放）/ 直接缩放 */
   wheelMode: LightboxWheelMode
+  /** 双击行为：切换全屏 / 切换 1:1 原始尺寸 */
+  doubleClickMode: LightboxDoubleClickMode
   /** 幻灯片每张停留时长（ms） */
   slideshowInterval: SlideshowInterval
   /** 幻灯片播到最后一张是否循环 */
@@ -34,6 +41,7 @@ function Lightbox({
   total,
   onLoadMore,
   wheelMode,
+  doubleClickMode,
   slideshowInterval,
   slideshowLoop,
   initialSideOpen,
@@ -58,6 +66,8 @@ function Lightbox({
   const [dragging, setDragging] = useState(false)
   const dragStartRef = useRef<{ px: number; py: number; ox: number; oy: number } | null>(null)
   const didDragRef = useRef(false)
+  // 空白背景单击关闭延迟器：用于区分单击关闭与双击全屏/1:1，避免第一下就关闭并点穿到下方网格
+  const backdropClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // 适应模式：fit = 适应窗口，actual = 原始尺寸（1:1 像素）
   const [fitMode, setFitMode] = useState<FitMode>('fit')
@@ -96,11 +106,19 @@ function Lightbox({
     }
   }, [])
 
+  const cancelBackdropClick = useCallback((): void => {
+    if (backdropClickTimerRef.current) {
+      clearTimeout(backdropClickTimerRef.current)
+      backdropClickTimerRef.current = null
+    }
+  }, [])
+
   // 卸载时清理挂起的定时器
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
       if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current)
+      if (backdropClickTimerRef.current) clearTimeout(backdropClickTimerRef.current)
     }
   }, [])
 
@@ -516,17 +534,39 @@ function Lightbox({
     dragStartRef.current = null
     setDragging(false)
   }
-  const onStageClick = (e: React.MouseEvent): void => {
+  const onBackdropClick = (e: React.MouseEvent): void => {
+    // 拖拽释放后的收尾 click 不关闭
     if (didDragRef.current) {
       didDragRef.current = false
-      e.stopPropagation()
+      return
     }
+    // 全屏模式下空白背景单击不触发关闭/退出，保证双击任意舞台区域都能稳定退回常规大图模式
+    if (isFullscreen) {
+      cancelBackdropClick()
+      return
+    }
+    // 双击或连点时取消挂起的单击关闭，避免先关大图再点穿到下方的照片网格
+    if (e.detail >= 2) {
+      cancelBackdropClick()
+      return
+    }
+    cancelBackdropClick()
+    backdropClickTimerRef.current = setTimeout(() => {
+      backdropClickTimerRef.current = null
+      void handleClose()
+    }, 260)
   }
 
-  // 双击全屏切换
+  // 双击行为：尊重设置（切换全屏 / 切换 1:1 原始尺寸）；忽略翻页/工具栏按钮上的连点冒泡
   const onDoubleClick = (e: React.MouseEvent): void => {
+    if ((e.target as HTMLElement).closest('button, .lb-toolbar')) return
+    cancelBackdropClick()
     e.stopPropagation()
-    void toggleFullscreen()
+    if (doubleClickMode === 'actual') {
+      cycleFitMode()
+    } else {
+      void toggleFullscreen()
+    }
   }
 
   // 适应模式下的图片样式：1:1 模式使用自然像素尺寸（width/height: auto），避免 EXIF 竖拍图被数据库旧宽高拉扁
@@ -546,7 +586,7 @@ function Lightbox({
         }
 
   return (
-    <div className={`lightbox${isFullscreen ? ' fullscreen' : ''}`} onClick={handleClose}>
+    <div className={`lightbox${isFullscreen ? ' fullscreen' : ''}`} onClick={onBackdropClick}>
       <div
         className={`lightbox-stage${isPanning ? ' pannable' : ''}${dragging ? ' dragging' : ''}`}
         ref={stageRef}
@@ -554,7 +594,6 @@ function Lightbox({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
-        onClick={onStageClick}
         onDoubleClick={onDoubleClick}
       >
         <img
@@ -647,7 +686,7 @@ function Lightbox({
           </button>
           <button
             className={`lb-tool-btn${fitMode === 'actual' ? ' on' : ''}`}
-            title="原始尺寸 (2)"
+            title={doubleClickMode === 'actual' ? '原始尺寸 (2 / 双击)' : '原始尺寸 (2)'}
             onClick={() => {
               if (fitMode !== 'actual') {
                 setFitMode('actual')
@@ -660,7 +699,9 @@ function Lightbox({
           <span className="lb-tool-sep" />
           <button
             className="lb-tool-btn"
-            title={isFullscreen ? '退出全屏' : '全屏 (双击)'}
+            title={
+              isFullscreen ? '退出全屏' : doubleClickMode === 'fullscreen' ? '全屏 (双击)' : '全屏'
+            }
             onClick={() => void toggleFullscreen()}
           >
             <Icon name={isFullscreen ? 'fullscreenExit' : 'fullscreen'} size={16} />

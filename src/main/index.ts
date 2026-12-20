@@ -5,9 +5,9 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { registerSchemes, registerProtocols } from './protocols'
 import { closeDb, initDb } from './db'
-import { initThumbs } from './thumbs'
+import { initThumbs, setPreviewCacheLimitMb } from './thumbs'
 import { registerIpc } from './ipc'
-import { initSettings } from './settings'
+import { getSettings, initSettings } from './settings'
 import { LAYOUT } from '../shared/types'
 
 // 窗口最小尺寸：侧边栏拉到最宽时，主区仍能完整放下工具栏控件行（不压缩、不裁切）。
@@ -222,6 +222,8 @@ if (!gotLock) {
       initDb(join(app.getPath('userData'), 'photobooth.db'))
       initThumbs(app.getPath('userData'))
       await initSettings(app.getPath('userData'))
+      // 按已保存的预览缓存上限初始化并执行一次启动期缓存容量检查
+      setPreviewCacheLimitMb(getSettings().previewCacheLimitMb)
       registerProtocols()
       registerIpc()
 

@@ -1,14 +1,28 @@
-import { basename, extname, resolve } from 'path'
+import { basename, extname, join, resolve } from 'path'
+import { readFile, stat, writeFile } from 'fs/promises'
 import { fileURLToPath } from 'url'
-import { BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron'
 import type { NativeImage } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import * as db from './db'
 import { IMAGE_EXTS } from './constants'
-import { scanFolder, cancelScan, cancelScanAndWait } from './scanner'
-import { removeCacheFiles } from './thumbs'
+import { scanFolder, scanFoldersSequential, cancelScan, cancelScanAndWait } from './scanner'
+import {
+  clearPreviewsCache,
+  clearThumbsCache,
+  getStorageStats,
+  removeCacheFiles,
+  setPreviewCacheLimitMb
+} from './thumbs'
 import { getSettings, updateSettings } from './settings'
-import { LAYOUT, type AppSettings, type PhotoListOptions, type SortBy } from '../shared/types'
+import {
+  LAYOUT,
+  type AppSettings,
+  type BackupExportResult,
+  type BackupImportResult,
+  type PhotoListOptions,
+  type SortBy
+} from '../shared/types'
 
 const RENDERER_INDEX_PATH = resolve(__dirname, '../renderer/index.html')
 const VALID_SORT_BY = new Set<SortBy>(['taken_desc', 'taken_asc', 'filename'])
@@ -164,6 +178,11 @@ export function registerIpc(): void {
     if (folder) void scanFolder(folder.id, folder.path)
   })
 
+  safeHandle('folders:rescanAll', () => {
+    const ids = db.listFolders().map((f) => f.id)
+    if (ids.length > 0) void scanFoldersSequential(ids)
+  })
+
   safeHandle('folders:cancelScan', (_e, id: number) => {
     if (!isPositiveInt(id)) return
     cancelScan(id)
@@ -304,5 +323,80 @@ export function registerIpc(): void {
 
   safeHandle('settings:get', () => getSettings())
 
-  safeHandle('settings:update', (_e, patch: Partial<AppSettings>) => updateSettings(patch))
+  safeHandle('settings:update', async (_e, patch: Partial<AppSettings>) => {
+    const res = await updateSettings(patch)
+    if (!res.error && patch && typeof patch === 'object' && 'previewCacheLimitMb' in patch) {
+      setPreviewCacheLimitMb(res.settings.previewCacheLimitMb)
+    }
+    return res
+  })
+
+  const getDbPath = (): string => join(app.getPath('userData'), 'photobooth.db')
+
+  safeHandle('storage:stats', () => getStorageStats(getDbPath()))
+
+  safeHandle('storage:clearPreviews', async () => {
+    await clearPreviewsCache()
+    return getStorageStats(getDbPath())
+  })
+
+  safeHandle('storage:clearThumbs', async () => {
+    await clearThumbsCache()
+    return getStorageStats(getDbPath())
+  })
+
+  safeHandle('storage:openDataDir', async () => {
+    const err = await shell.openPath(app.getPath('userData'))
+    if (err) console.error('[open-data-dir]', err)
+  })
+
+  safeHandle('storage:exportUserData', async (): Promise<BackupExportResult> => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const today = new Date().toISOString().slice(0, 10)
+    const res = await dialog.showSaveDialog(win, {
+      title: '导出评分与收藏备份',
+      defaultPath: `photobooth-backup-${today}.json`,
+      filters: [{ name: 'JSON 备份文件', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePath) return { canceled: true }
+    try {
+      const items = db.exportUserMeta()
+      const payload = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        items
+      }
+      await writeFile(res.filePath, JSON.stringify(payload, null, 2), 'utf-8')
+      return { count: items.length, filePath: res.filePath }
+    } catch (err) {
+      console.error('[export-user-data]', err)
+      return { error: err instanceof Error ? err.message : '导出备份失败' }
+    }
+  })
+
+  safeHandle('storage:importUserData', async (): Promise<BackupImportResult> => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const res = await dialog.showOpenDialog(win, {
+      title: '导入评分与收藏备份',
+      properties: ['openFile'],
+      filters: [{ name: 'JSON 备份文件', extensions: ['json'] }]
+    })
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true }
+    const filePath = res.filePaths[0]
+    try {
+      const st = await stat(filePath)
+      if (st.size > 50 * 1024 * 1024) {
+        return { error: '备份文件过大（超过 50MB），已取消导入' }
+      }
+      const text = await readFile(filePath, 'utf-8')
+      const raw: unknown = JSON.parse(text)
+      const parsed = db.parseBackupPayload(raw)
+      if ('error' in parsed) return { error: parsed.error }
+      const { matched, total } = db.importUserMeta(parsed.items)
+      return { matched, total }
+    } catch (err) {
+      console.error('[import-user-data]', err)
+      return { error: '读取或解析备份文件失败，请确认文件为有效的 JSON 格式' }
+    }
+  })
 }

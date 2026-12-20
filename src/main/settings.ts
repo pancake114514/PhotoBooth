@@ -4,10 +4,14 @@ import { join } from 'path'
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type AutoScanMode,
   type BasemapId,
+  type DefaultBasemapMode,
+  type LightboxDoubleClickMode,
   type LightboxSidePanelMode,
   type LightboxWheelMode,
   type OsmProxyMode,
+  type PreviewCacheLimitMb,
   type SettingsUpdateResult,
   type SlideshowInterval
 } from '../shared/types'
@@ -16,10 +20,20 @@ let settingsFile = ''
 let currentSettings: AppSettings = { ...DEFAULT_SETTINGS }
 
 const WHEEL_MODES = new Set<LightboxWheelMode>(['navigate', 'zoom'])
+const DOUBLE_CLICK_MODES = new Set<LightboxDoubleClickMode>(['fullscreen', 'actual'])
 const SLIDESHOW_INTERVALS = new Set<SlideshowInterval>([2000, 3000, 5000, 8000])
 const SIDE_PANEL_MODES = new Set<LightboxSidePanelMode>(['open', 'closed', 'remember'])
 const BASEMAP_IDS = new Set<BasemapId>(['amap', 'amap-sat', 'osm', 'arcgis'])
+const DEFAULT_BASEMAP_MODES = new Set<DefaultBasemapMode>([
+  'amap',
+  'amap-sat',
+  'osm',
+  'arcgis',
+  'remember'
+])
 const PROXY_MODES = new Set<OsmProxyMode>(['system', 'custom'])
+const AUTO_SCAN_MODES = new Set<AutoScanMode>(['off', 'active', 'all'])
+const PREVIEW_CACHE_LIMITS = new Set<PreviewCacheLimitMb>([200, 500, 1024])
 
 const PROXY_SCHEMES: Record<string, string> = {
   'http:': 'PROXY',
@@ -97,6 +111,9 @@ export function sanitizeSettings(raw: unknown, base: AppSettings = DEFAULT_SETTI
     lightboxWheelMode: WHEEL_MODES.has(r.lightboxWheelMode as LightboxWheelMode)
       ? (r.lightboxWheelMode as LightboxWheelMode)
       : base.lightboxWheelMode,
+    lightboxDoubleClick: DOUBLE_CLICK_MODES.has(r.lightboxDoubleClick as LightboxDoubleClickMode)
+      ? (r.lightboxDoubleClick as LightboxDoubleClickMode)
+      : base.lightboxDoubleClick,
     slideshowInterval: SLIDESHOW_INTERVALS.has(r.slideshowInterval as SlideshowInterval)
       ? (r.slideshowInterval as SlideshowInterval)
       : base.slideshowInterval,
@@ -106,13 +123,22 @@ export function sanitizeSettings(raw: unknown, base: AppSettings = DEFAULT_SETTI
       : base.lightboxSidePanelMode,
     lightboxSideOpen:
       typeof r.lightboxSideOpen === 'boolean' ? r.lightboxSideOpen : base.lightboxSideOpen,
-    defaultBasemap: BASEMAP_IDS.has(r.defaultBasemap as BasemapId)
-      ? (r.defaultBasemap as BasemapId)
+    defaultBasemap: DEFAULT_BASEMAP_MODES.has(r.defaultBasemap as DefaultBasemapMode)
+      ? (r.defaultBasemap as DefaultBasemapMode)
       : base.defaultBasemap,
+    lastBasemap: BASEMAP_IDS.has(r.lastBasemap as BasemapId)
+      ? (r.lastBasemap as BasemapId)
+      : base.lastBasemap,
     osmProxyMode: PROXY_MODES.has(r.osmProxyMode as OsmProxyMode)
       ? (r.osmProxyMode as OsmProxyMode)
       : base.osmProxyMode,
-    osmProxyUrl: typeof r.osmProxyUrl === 'string' ? r.osmProxyUrl.trim() : base.osmProxyUrl
+    osmProxyUrl: typeof r.osmProxyUrl === 'string' ? r.osmProxyUrl.trim() : base.osmProxyUrl,
+    autoScanOnStartup: AUTO_SCAN_MODES.has(r.autoScanOnStartup as AutoScanMode)
+      ? (r.autoScanOnStartup as AutoScanMode)
+      : base.autoScanOnStartup,
+    previewCacheLimitMb: PREVIEW_CACHE_LIMITS.has(r.previewCacheLimitMb as PreviewCacheLimitMb)
+      ? (r.previewCacheLimitMb as PreviewCacheLimitMb)
+      : base.previewCacheLimitMb
   }
 }
 
