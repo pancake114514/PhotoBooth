@@ -1,7 +1,7 @@
 :root {
   color-scheme: dark;
 
-  /* ---------- 颜色 ----------
+  /* ---------- 颜色（暗黑默认） ----------
      中性灰阶：界面本身不带颜色，照片是屏幕上唯一的色彩来源。
      强调色只用于选中、焦点和进度，不做大面积装饰。 */
   --bg-app: #0c0c0d;
@@ -10,6 +10,7 @@
   --bg-surface-2: #262628;
   --bg-active: #2a2a2d;
   --bg-elevated: #2c2c2f;
+  --bg-input: #0c0c0d;
 
   --border: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(255, 255, 255, 0.12);
@@ -22,6 +23,38 @@
   --accent-soft: rgba(41, 151, 255, 0.16);
   --fav: #ff453a;
   --star: #ffd60a;
+  --ok-text: #5ac8fa;
+
+  --btn-hover: #353539;
+  --seg-active-bg: #3a3a3e;
+  --seg-active-text: #ffffff;
+  --seg-active-shadow: none;
+  --sep-hover: rgba(255, 255, 255, 0.24);
+  --sep-active: #3a5f82;
+  --star-sep: rgba(255, 255, 255, 0.1);
+  --grid-seam: color-mix(in srgb, #fff 7%, var(--bg-app));
+  --cell-hover-ring: rgba(255, 255, 255, 0.22);
+
+  --glass-bg: rgba(30, 30, 32, 0.82);
+  --glass-hover: rgba(255, 255, 255, 0.12);
+  --glass-active: rgba(255, 255, 255, 0.18);
+  --glass-active-text: #ffffff;
+  --glass-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  --toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --menu-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --modal-backdrop: rgba(0, 0, 0, 0.58);
+  --modal-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+  --overlay-sb-thumb: rgba(255, 255, 255, 0.42);
+  --overlay-sb-thumb-hover: rgba(255, 255, 255, 0.68);
+  --overlay-sb-ring: rgba(0, 0, 0, 0.34);
+  --overlay-sb-ring-hover: rgba(0, 0, 0, 0.46);
+
+  --map-attr-bg: rgba(0, 0, 0, 0.65);
+  --map-attr-text: rgba(255, 255, 255, 0.55);
+  --map-attr-link: rgba(255, 255, 255, 0.8);
 
   /* ---------- 形状 ----------
      按钮和控件统一用胶囊大圆角；缩略图用直角密铺，让照片严丝合缝铺满画面。 */
@@ -41,6 +74,62 @@
   --font:
     'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont,
     'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-app: #f5f5f7;
+  --bg-sidebar: #ececef;
+  --bg-surface: #e4e4e8;
+  --bg-surface-2: #d6d6dc;
+  --bg-active: #dcdce2;
+  --bg-elevated: #ffffff;
+  --bg-input: #ffffff;
+
+  --border: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.14);
+
+  --text-1: rgba(0, 0, 0, 0.88);
+  --text-2: rgba(0, 0, 0, 0.62);
+  --text-3: rgba(0, 0, 0, 0.45);
+
+  --accent: #007aff;
+  --accent-soft: rgba(0, 122, 255, 0.14);
+  --fav: #ff3b30;
+  --star: #d99400;
+  --ok-text: #007aff;
+
+  --btn-hover: #cfd0d6;
+  --seg-active-bg: #ffffff;
+  --seg-active-text: rgba(0, 0, 0, 0.9);
+  --seg-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  --sep-hover: rgba(0, 0, 0, 0.22);
+  --sep-active: #5a9cf8;
+  --star-sep: rgba(0, 0, 0, 0.12);
+  --grid-seam: color-mix(in srgb, #000 8%, var(--bg-app));
+  --cell-hover-ring: rgba(0, 0, 0, 0.22);
+
+  --glass-bg: rgba(255, 255, 255, 0.86);
+  --glass-hover: rgba(0, 0, 0, 0.07);
+  --glass-active: rgba(0, 0, 0, 0.12);
+  --glass-active-text: rgba(0, 0, 0, 0.92);
+  --glass-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  --toast-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  --menu-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  --modal-backdrop: rgba(0, 0, 0, 0.32);
+  --modal-shadow: 0 24px 64px rgba(0, 0, 0, 0.22);
+
+  --scrollbar-thumb: rgba(0, 0, 0, 0.2);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.35);
+  --overlay-sb-thumb: rgba(0, 0, 0, 0.36);
+  --overlay-sb-thumb-hover: rgba(0, 0, 0, 0.58);
+  --overlay-sb-ring: rgba(255, 255, 255, 0.55);
+  --overlay-sb-ring-hover: rgba(255, 255, 255, 0.72);
+
+  --map-attr-bg: rgba(255, 255, 255, 0.78);
+  --map-attr-text: rgba(0, 0, 0, 0.62);
+  --map-attr-link: rgba(0, 0, 0, 0.85);
 }
 
 *,
@@ -94,14 +183,14 @@ textarea {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--scrollbar-thumb);
   border: 3px solid transparent;
   border-radius: var(--radius-pill);
   background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background: var(--scrollbar-thumb-hover);
   border: 3px solid transparent;
   background-clip: content-box;
 }

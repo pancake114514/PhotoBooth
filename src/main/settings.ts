@@ -13,12 +13,14 @@ import {
   type OsmProxyMode,
   type PreviewCacheLimitMb,
   type SettingsUpdateResult,
-  type SlideshowInterval
+  type SlideshowInterval,
+  type ThemeMode
 } from '../shared/types'
 
 let settingsFile = ''
 let currentSettings: AppSettings = { ...DEFAULT_SETTINGS }
 
+const THEME_MODES = new Set<ThemeMode>(['system', 'light', 'dark'])
 const WHEEL_MODES = new Set<LightboxWheelMode>(['navigate', 'zoom'])
 const DOUBLE_CLICK_MODES = new Set<LightboxDoubleClickMode>(['fullscreen', 'actual'])
 const SLIDESHOW_INTERVALS = new Set<SlideshowInterval>([2000, 3000, 5000, 8000])
@@ -108,6 +110,7 @@ export function sanitizeSettings(raw: unknown, base: AppSettings = DEFAULT_SETTI
   if (!raw || typeof raw !== 'object') return { ...base }
   const r = raw as Record<string, unknown>
   return {
+    theme: THEME_MODES.has(r.theme as ThemeMode) ? (r.theme as ThemeMode) : base.theme,
     lightboxWheelMode: WHEEL_MODES.has(r.lightboxWheelMode as LightboxWheelMode)
       ? (r.lightboxWheelMode as LightboxWheelMode)
       : base.lightboxWheelMode,

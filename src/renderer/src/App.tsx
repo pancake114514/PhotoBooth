@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels'
 import {
   DEFAULT_SETTINGS,
@@ -10,7 +10,8 @@ import {
   type PhotoListOptions,
   type ScanProgress,
   type SettingsUpdateResult,
-  type SortBy
+  type SortBy,
+  type ThemeMode
 } from '../../shared/types'
 import Sidebar from './components/Sidebar'
 import PhotoGrid from './components/PhotoGrid'
@@ -59,6 +60,8 @@ interface UiState {
   sidebarCollapsed?: boolean
   /** 缩略图卡片最小边长（px） */
   cell?: number
+  /** 外观主题缓存（用于在 settings.json 异步返回前的首帧即刻生效，防止闪烁） */
+  theme?: ThemeMode
 }
 function loadUiState(): UiState {
   try {
@@ -92,6 +95,11 @@ function clampSortBy(v: unknown): SortBy {
   return v === 'taken_asc' || v === 'filename' ? v : 'taken_desc'
 }
 
+/** 校验持久化的主题模式 */
+function clampTheme(v: unknown): ThemeMode {
+  return v === 'system' || v === 'light' || v === 'dark' ? v : DEFAULT_SETTINGS.theme
+}
+
 /** 校验持久化的精确星级：0–5 的整数，非法值视为未选 */
 function clampExactRating(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(5, Math.max(0, Math.round(v))) : 0
@@ -116,9 +124,15 @@ function App(): React.JSX.Element {
       cell:
         typeof saved.cell === 'number' && Number.isFinite(saved.cell)
           ? clampCell(saved.cell)
-          : CELL_DEFAULT
+          : CELL_DEFAULT,
+      theme: clampTheme(saved.theme)
     }
   })
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
+  )
   const [folders, setFolders] = useState<Folder[]>([])
   const [activeId, setActiveId] = useState<number | null>(null)
   const [view, setView] = useState<View>(initialUi.view)
@@ -137,7 +151,10 @@ function App(): React.JSX.Element {
   const [search, setSearch] = useState('')
   const [sidebarCollapsed, setSidebarCollapsed] = useState(initialUi.sidebarCollapsed)
   const [cell, setCell] = useState(initialUi.cell)
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS)
+  const [settings, setSettings] = useState<AppSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    theme: initialUi.theme
+  }))
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [osmProxyVersion, setOsmProxyVersion] = useState(0)
   const sidebarPanelRef = usePanelRef()
@@ -191,6 +208,26 @@ function App(): React.JSX.Element {
   useEffect(() => {
     saveUiState({ cell })
   }, [cell])
+
+  // 订阅系统深浅色变化（Electron nativeTheme.themeSource === 'system' 时实时联动）
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (e: MediaQueryListEvent): void => setSystemDark(e.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  const resolvedTheme: 'light' | 'dark' =
+    settings.theme === 'system' ? (systemDark ? 'dark' : 'light') : settings.theme
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme
+  }, [resolvedTheme])
+
+  useEffect(() => {
+    saveUiState({ theme: settings.theme })
+  }, [settings.theme])
 
   // 搜索防抖：停止输入 300ms 后生效
   useEffect(() => {
@@ -694,6 +731,7 @@ function App(): React.JSX.Element {
                 total={gpsTotal}
                 defaultBasemap={effectiveBasemap}
                 osmProxyVersion={osmProxyVersion}
+                theme={resolvedTheme}
                 onBasemapChange={handleBasemapChange}
                 onOpenPhoto={(p) => {
                   // 用全部带 GPS 照片作为大图列表，保证左右切换可用

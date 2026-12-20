@@ -58,6 +58,9 @@ export interface ScanProgress {
   message?: string
 }
 
+/** 界面外观主题：跟随系统 / 明亮 / 暗黑 */
+export type ThemeMode = 'system' | 'light' | 'dark'
+
 /** 大图滚轮行为：翻页（Ctrl+滚轮缩放） / 直接缩放（方向键翻页） */
 export type LightboxWheelMode = 'navigate' | 'zoom'
 
@@ -86,6 +89,7 @@ export type AutoScanMode = 'off' | 'active' | 'all'
 export type PreviewCacheLimitMb = 200 | 500 | 1024
 
 export interface AppSettings {
+  theme: ThemeMode
   lightboxWheelMode: LightboxWheelMode
   lightboxDoubleClick: LightboxDoubleClickMode
   slideshowInterval: SlideshowInterval
@@ -104,6 +108,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'dark',
   lightboxWheelMode: 'navigate',
   lightboxDoubleClick: 'fullscreen',
   slideshowInterval: 3000,

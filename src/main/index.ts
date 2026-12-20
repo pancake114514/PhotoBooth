@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, Menu, dialog, screen } from 'electron'
+import { app, shell, BrowserWindow, Menu, dialog, nativeTheme, screen } from 'electron'
 import { join } from 'path'
 import { readFileSync, writeFileSync } from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -82,6 +82,10 @@ function saveWindowState(win: BrowserWindow): void {
   }
 }
 
+function currentWindowBg(): string {
+  return nativeTheme.shouldUseDarkColors ? '#0c0c0d' : '#f5f5f7'
+}
+
 function createWindow(): void {
   const saved = loadWindowState()
   const mainWindow = new BrowserWindow({
@@ -91,6 +95,7 @@ function createWindow(): void {
     y: saved?.y,
     minWidth: MIN_WIDTH,
     minHeight: LAYOUT.minHeight,
+    backgroundColor: currentWindowBg(),
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
@@ -222,6 +227,14 @@ if (!gotLock) {
       initDb(join(app.getPath('userData'), 'photobooth.db'))
       initThumbs(app.getPath('userData'))
       await initSettings(app.getPath('userData'))
+      // 同步 Electron 原生主题（标题栏、系统菜单与 prefers-color-scheme）
+      nativeTheme.themeSource = getSettings().theme
+      nativeTheme.on('updated', () => {
+        const bg = currentWindowBg()
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.setBackgroundColor(bg)
+        }
+      })
       // 按已保存的预览缓存上限初始化并执行一次启动期缓存容量检查
       setPreviewCacheLimitMb(getSettings().previewCacheLimitMb)
       registerProtocols()

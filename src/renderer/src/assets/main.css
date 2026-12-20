@@ -81,12 +81,11 @@
 }
 
 .sidebar-separator:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: var(--sep-hover);
 }
 
 .sidebar-separator[data-separator='active'] {
-  /* 相对 --accent (#2997ff) 保持同色相，降低饱和度与明度以贴合暗色主题 */
-  background: #3a5f82;
+  background: var(--sep-active);
 }
 
 /* 收起状态：缩成窄条，图标垂直居中，点击整条展开；底部保留设置入口 */
@@ -284,7 +283,7 @@
 }
 
 .btn:hover {
-  background: #353539;
+  background: var(--btn-hover);
 }
 
 .btn:disabled {
@@ -411,8 +410,9 @@
 }
 
 .seg button.on {
-  background: #3a3a3e;
-  color: #fff;
+  background: var(--seg-active-bg);
+  color: var(--seg-active-text);
+  box-shadow: var(--seg-active-shadow);
 }
 
 /* 搜索框 */
@@ -506,7 +506,7 @@
   width: 1px;
   height: 16px;
   margin: 0 4px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--star-sep);
 }
 
 /* 弹出式下拉菜单（"大于 N 星"、排序） */
@@ -591,7 +591,7 @@
   border: 1px solid var(--border-strong);
   border-radius: 12px;
   background: var(--bg-elevated);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--menu-shadow);
 }
 
 .menu-item {
@@ -629,9 +629,9 @@
   padding: 6px 16px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: rgba(30, 30, 32, 0.82);
+  background: var(--glass-bg);
   backdrop-filter: blur(16px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--toast-shadow);
   color: var(--text-1);
   font-size: 12px;
   white-space: nowrap;
@@ -695,8 +695,8 @@
   right: 3px;
   width: 5px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.42);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.34);
+  background: var(--overlay-sb-thumb);
+  box-shadow: 0 0 0 1px var(--overlay-sb-ring);
   cursor: default;
   transition:
     width 0.12s ease,
@@ -708,8 +708,8 @@
 .overlay-scrollbar.dragging .overlay-scrollbar-thumb {
   right: 2px;
   width: 7px;
-  background: rgba(255, 255, 255, 0.68);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.46);
+  background: var(--overlay-sb-thumb-hover);
+  box-shadow: 0 0 0 1px var(--overlay-sb-ring-hover);
 }
 
 .cell {
@@ -724,7 +724,7 @@
   border-radius: var(--radius-cell);
   background: var(--bg-surface);
   /* 卡片四周 2px 灰缝（与工具栏/侧边栏 --border 实色一致），用实色避免相邻卡片阴影叠色变亮 */
-  box-shadow: 0 0 0 var(--grid-gap) color-mix(in srgb, #fff 7%, var(--bg-app));
+  box-shadow: 0 0 0 var(--grid-gap) var(--grid-seam);
   cursor: zoom-in;
 }
 
@@ -742,12 +742,12 @@
   transform: scale(1.03);
 }
 
-/* 密铺状态下悬停时加一层极淡内描边，提升暗色调照片的定位感 */
+/* 密铺状态下悬停时加一层极淡内描边，提升照片的定位感 */
 .cell::after {
   content: '';
   position: absolute;
   inset: 0;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 1px var(--cell-hover-ring);
   opacity: 0;
   transition: opacity 0.15s ease;
   pointer-events: none;
@@ -906,13 +906,13 @@
   image-rendering: auto;
 }
 
-/* 右侧信息栏 */
+/* 右侧信息栏：跟随界面主题 */
 .lightbox-side {
   width: 320px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: #101012;
+  background: var(--bg-sidebar);
   border-left: 1px solid var(--border);
   color: var(--text-1);
   font-size: 12px;
@@ -1047,15 +1047,15 @@
   color: var(--text-2);
 }
 
-/* 浮动圆形按钮：翻页、关闭 */
+/* 浮动圆形按钮：翻页、关闭（始终叠在纯黑舞台上方，保持浅色图标高对比度） */
 .lb-round {
   width: 40px;
   height: 40px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 50%;
-  background: rgba(30, 30, 32, 0.62);
+  background: rgba(30, 30, 32, 0.66);
   backdrop-filter: blur(20px) saturate(1.4);
-  color: var(--text-1);
+  color: rgba(255, 255, 255, 0.93);
   transition: background 0.15s ease;
 }
 
@@ -1110,7 +1110,7 @@
   height: 34px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  color: var(--text-2);
+  color: rgba(255, 255, 255, 0.72);
   font-size: 12px;
   font-weight: 600;
   transition:
@@ -1203,6 +1203,11 @@
   background: var(--bg-surface);
 }
 
+/* 暗黑模式下对无原生暗黑瓦片的街道底图（高德/OSM）仅过滤瓦片图层，保留照片标记与卫星图真实色彩 */
+.map-view.map-dark-tiles .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9);
+}
+
 .map-note {
   position: absolute;
   top: 12px;
@@ -1212,9 +1217,9 @@
   padding: 6px 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: rgba(30, 30, 32, 0.82);
+  background: var(--glass-bg);
   backdrop-filter: blur(16px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--glass-shadow);
   color: var(--text-1);
   font-size: 12px;
   white-space: nowrap;
@@ -1230,9 +1235,9 @@
   padding: 3px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: rgba(30, 30, 32, 0.82);
+  background: var(--glass-bg);
   backdrop-filter: blur(16px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  box-shadow: var(--glass-shadow);
 }
 
 .basemap-switch button {
@@ -1250,8 +1255,8 @@
 }
 
 .basemap-switch button.on {
-  background: rgba(255, 255, 255, 0.18);
-  color: #fff;
+  background: var(--glass-active);
+  color: var(--glass-active-text);
 }
 
 /* 照片 marker：圆形缩略图 */
@@ -1271,14 +1276,14 @@
   transform: scale(1.12);
 }
 
-/* Leaflet 控件暗色适配 */
+/* Leaflet 控件主题适配 */
 .leaflet-control-zoom {
   overflow: hidden !important;
   border: 1px solid var(--border-strong) !important;
   border-radius: var(--radius-pill) !important;
-  background: rgba(30, 30, 32, 0.82) !important;
+  background: var(--glass-bg) !important;
   backdrop-filter: blur(16px) !important;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3) !important;
+  box-shadow: var(--glass-shadow) !important;
 }
 
 .leaflet-control-zoom a {
@@ -1294,7 +1299,7 @@
 }
 
 .leaflet-control-zoom a:hover {
-  background: rgba(255, 255, 255, 0.12) !important;
+  background: var(--glass-hover) !important;
 }
 
 .leaflet-control-zoom-in {
@@ -1302,13 +1307,13 @@
 }
 
 .leaflet-control-attribution {
-  background: rgba(0, 0, 0, 0.65) !important;
-  color: rgba(255, 255, 255, 0.55) !important;
+  background: var(--map-attr-bg) !important;
+  color: var(--map-attr-text) !important;
   font-size: 10px !important;
 }
 
 .leaflet-control-attribution a {
-  color: rgba(255, 255, 255, 0.8) !important;
+  color: var(--map-attr-link) !important;
 }
 
 /* ============ 设置弹窗 ============ */
@@ -1319,7 +1324,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.58);
+  background: var(--modal-backdrop);
   backdrop-filter: blur(8px);
 }
 
@@ -1333,7 +1338,7 @@
   border: 1px solid var(--border-strong);
   border-radius: 16px;
   background: var(--bg-sidebar);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  box-shadow: var(--modal-shadow);
   outline: none;
 }
 
@@ -1452,7 +1457,7 @@
   padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: var(--bg-app);
+  background: var(--bg-input);
   color: var(--text-1);
   font: inherit;
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
@@ -1488,7 +1493,7 @@
 }
 
 .settings-hint-ok {
-  color: #5ac8fa;
+  color: var(--ok-text);
 }
 
 .settings-storage-box {

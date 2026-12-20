@@ -77,9 +77,10 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
     expect(script).toContain("return 'DIRECT';")
   })
 
-  it('过滤非法枚举字段并保留合法值（含双击、底图记住、自动扫描与缓存上限）', () => {
+  it('过滤非法枚举字段并保留合法值（含主题、双击、底图记住、自动扫描与缓存上限）', () => {
     const out = sanitizeSettings(
       {
+        theme: 'system',
         lightboxWheelMode: 'invalid',
         lightboxDoubleClick: 'actual',
         slideshowInterval: 9999,
@@ -91,6 +92,7 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
       },
       DEFAULT_SETTINGS
     )
+    expect(out.theme).toBe('system')
     expect(out.lightboxWheelMode).toBe(DEFAULT_SETTINGS.lightboxWheelMode)
     expect(out.lightboxDoubleClick).toBe('actual')
     expect(out.slideshowInterval).toBe(DEFAULT_SETTINGS.slideshowInterval)
@@ -102,6 +104,7 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
 
     const fallback = sanitizeSettings(
       {
+        theme: 'sepia',
         lightboxDoubleClick: 'unknown',
         defaultBasemap: 'google',
         lastBasemap: 'remember',
@@ -110,6 +113,7 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
       },
       DEFAULT_SETTINGS
     )
+    expect(fallback.theme).toBe(DEFAULT_SETTINGS.theme)
     expect(fallback.lightboxDoubleClick).toBe(DEFAULT_SETTINGS.lightboxDoubleClick)
     expect(fallback.defaultBasemap).toBe(DEFAULT_SETTINGS.defaultBasemap)
     expect(fallback.lastBasemap).toBe(DEFAULT_SETTINGS.lastBasemap)

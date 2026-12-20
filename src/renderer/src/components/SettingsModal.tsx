@@ -10,7 +10,8 @@ import type {
   PreviewCacheLimitMb,
   SettingsUpdateResult,
   SlideshowInterval,
-  StorageStats
+  StorageStats,
+  ThemeMode
 } from '../../../shared/types'
 import { formatBytes } from '../utils/format'
 import Icon from './Icons'
@@ -22,6 +23,12 @@ interface Props {
   onDataImported: () => void
   onClose: () => void
 }
+
+const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '明亮' },
+  { value: 'dark', label: '暗黑' }
+]
 
 const WHEEL_OPTIONS: Array<{ value: LightboxWheelMode; label: string }> = [
   { value: 'navigate', label: '翻页' },
@@ -301,6 +308,33 @@ function SettingsModal({ settings, onUpdate, onDataImported, onClose }: Props): 
         </div>
 
         <div className="settings-body">
+          <section className="settings-section">
+            <h3 className="settings-section-title">外观</h3>
+
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>界面主题</span>
+                <span className="settings-desc">
+                  同步切换窗口、界面与地图底图样式（卫星图保持原色）
+                </span>
+              </div>
+              <div className="seg" role="radiogroup" aria-label="界面主题">
+                {THEME_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.theme === o.value}
+                    className={settings.theme === o.value ? 'on' : ''}
+                    onClick={() => void onUpdate({ theme: o.value })}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
           <section className="settings-section">
             <h3 className="settings-section-title">浏览与看图</h3>
 

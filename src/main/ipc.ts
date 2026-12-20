@@ -1,7 +1,17 @@
 import { basename, extname, join, resolve } from 'path'
 import { readFile, stat, writeFile } from 'fs/promises'
 import { fileURLToPath } from 'url'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  shell
+} from 'electron'
 import type { NativeImage } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import * as db from './db'
@@ -325,8 +335,17 @@ export function registerIpc(): void {
 
   safeHandle('settings:update', async (_e, patch: Partial<AppSettings>) => {
     const res = await updateSettings(patch)
-    if (!res.error && patch && typeof patch === 'object' && 'previewCacheLimitMb' in patch) {
-      setPreviewCacheLimitMb(res.settings.previewCacheLimitMb)
+    if (!res.error && patch && typeof patch === 'object') {
+      if ('previewCacheLimitMb' in patch) {
+        setPreviewCacheLimitMb(res.settings.previewCacheLimitMb)
+      }
+      if ('theme' in patch) {
+        nativeTheme.themeSource = res.settings.theme
+        const bg = nativeTheme.shouldUseDarkColors ? '#0c0c0d' : '#f5f5f7'
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) win.setBackgroundColor(bg)
+        }
+      }
     }
     return res
   })
