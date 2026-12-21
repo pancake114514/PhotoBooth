@@ -11,6 +11,7 @@ import {
   scanAbort,
   scanBegin,
   scanEnd,
+  type ExifPatchRecord,
   type PhotoRecord
 } from './db'
 import type { ScanProgress } from '../shared/types'
@@ -141,14 +142,23 @@ async function runScan(folderId: number, dir: string): Promise<void> {
     let skipped = 0
     const BATCH_SIZE = 50
     let pendingRecords: PhotoRecord[] = []
+    let pendingExifPatches: ExifPatchRecord[] = []
     let pendingMarks: string[] = []
     const flushBatch = (): void => {
-      if (pendingRecords.length === 0 && pendingMarks.length === 0) return
+      if (
+        pendingRecords.length === 0 &&
+        pendingExifPatches.length === 0 &&
+        pendingMarks.length === 0
+      ) {
+        return
+      }
       const records = pendingRecords
+      const patches = pendingExifPatches
       const marks = pendingMarks
       pendingRecords = []
+      pendingExifPatches = []
       pendingMarks = []
-      flushScanBatch(folderId, records, marks)
+      flushScanBatch(folderId, records, marks, patches)
     }
 
     await mapLimit(files, getThumbConcurrency(), async (filePath) => {
@@ -170,8 +180,33 @@ async function runScan(folderId: number, dir: string): Promise<void> {
         }
         if (cancelFlags.get(folderId)) return
         if (prev && prev.mtime === mtime && prev.size === st.size && thumbExists) {
-          skipped++
-          pendingMarks.push(filePath) // 保持记录存在，不重新解析
+          // 历史 HEIC/HEIF 若此前因 ftypheix 未解析出 EXIF，仅补跑 EXIF 并回填，无需重新生成缩略图
+          const ext = extname(filePath).toLowerCase()
+          if (!prev.hasExif && (ext === '.heic' || ext === '.heif')) {
+            const exif = await parseExif(filePath)
+            if (cancelFlags.get(folderId)) return
+            if (exif.gpsLat != null || exif.takenAt != null || exif.make != null) {
+              pendingExifPatches.push({
+                path: filePath,
+                takenAt: exif.takenAt,
+                make: exif.make,
+                model: exif.model,
+                lens: exif.lens,
+                fnumber: exif.fnumber,
+                iso: exif.iso,
+                exposure: exif.exposure,
+                focalLength: exif.focalLength,
+                gpsLat: exif.gpsLat,
+                gpsLng: exif.gpsLng,
+                gpsAlt: exif.gpsAlt
+              })
+            } else {
+              skipped++
+            }
+          } else {
+            skipped++
+          }
+          pendingMarks.push(filePath) // 保持记录存在，不重新生成缩略图
         } else {
           const exif = await parseExif(filePath)
           if (cancelFlags.get(folderId)) return

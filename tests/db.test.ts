@@ -264,5 +264,36 @@ describe('db module', () => {
     const gpsAll = listGpsPhotos(null)
     expect(gpsAll.total).toBe(4)
     expect(gpsAll.photos.map((p) => p.filename).sort()).toEqual(['a-new.jpg', 'b-mid.jpg'])
+
+    // 增量扫描仅回填历史缺失 EXIF/GPS，保留原缩略图与用户评分收藏
+    scanBegin(fB.id)
+    flushScanBatch(
+      fB.id,
+      [],
+      [b1, b2],
+      [
+        {
+          path: b1,
+          takenAt: 2600,
+          make: 'Apple',
+          model: 'iPhone Air',
+          lens: 'iPhone Air back camera',
+          fnumber: 1.6,
+          iso: 50,
+          exposure: '1/1000s',
+          focalLength: 5.96,
+          gpsLat: 30.644,
+          gpsLng: 114.188,
+          gpsAlt: 10
+        }
+      ]
+    )
+    scanEnd(fB.id)
+    const gpsAfter = listGpsPhotos(null)
+    expect(gpsAfter.photos.map((p) => p.filename).sort()).toEqual([
+      'a-new.jpg',
+      'b-mid.jpg',
+      'b-no-exif.jpg'
+    ])
   })
 })

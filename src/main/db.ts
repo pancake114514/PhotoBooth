@@ -341,19 +341,45 @@ export function upsertPhoto(p: PhotoRecord): void {
   db.prepare(UPSERT_PHOTO_SQL).run({ ...p, createdAt: Date.now() })
 }
 
-/** 批量写入扫描结果（单事务提交，大幅减少大相册 WAL 写入开销） */
+export interface ExifPatchRecord {
+  path: string
+  takenAt: number | null
+  make: string | null
+  model: string | null
+  lens: string | null
+  fnumber: number | null
+  iso: number | null
+  exposure: string | null
+  focalLength: number | null
+  gpsLat: number | null
+  gpsLng: number | null
+  gpsAlt: number | null
+}
+
+const UPDATE_EXIF_SQL = `UPDATE photos SET
+       taken_at = @takenAt, make = @make, model = @model, lens = @lens,
+       fnumber = @fnumber, iso = @iso, exposure = @exposure, focal_length = @focalLength,
+       gps_lat = @gpsLat, gps_lng = @gpsLng, gps_alt = @gpsAlt
+     WHERE path = @path`
+
+/** 批量写入扫描结果（单事务提交，大幅减少大相册 WAL 写入开销；支持仅回填 EXIF 不重建缩略图） */
 export function flushScanBatch(
   folderId: number,
   records: PhotoRecord[],
-  markedPaths: string[]
+  markedPaths: string[],
+  exifPatches: ExifPatchRecord[] = []
 ): void {
-  if (records.length === 0 && markedPaths.length === 0) return
+  if (records.length === 0 && markedPaths.length === 0 && exifPatches.length === 0) return
   const upsertStmt = db.prepare(UPSERT_PHOTO_SQL)
   const markStmt = db.prepare('INSERT INTO tmp_scan (folder_id, path) VALUES (?, ?)')
+  const exifStmt = db.prepare(UPDATE_EXIF_SQL)
   const now = Date.now()
   const tx = db.transaction(() => {
     for (const p of records) {
       upsertStmt.run({ ...p, createdAt: now })
+    }
+    for (const patch of exifPatches) {
+      exifStmt.run(patch)
     }
     for (const path of markedPaths) {
       markStmt.run(folderId, path)
@@ -368,21 +394,34 @@ export function scanBegin(folderId: number): void {
   db.prepare('DELETE FROM tmp_scan WHERE folder_id = ?').run(folderId)
 }
 
-/** 获取该文件夹现有记录（path → mtime/size/thumbPath），供增量扫描跳过未变化的文件 */
+/** 获取该文件夹现有记录（path → mtime/size/thumbPath/hasExif），供增量扫描跳过未变化的文件并补齐历史缺失 EXIF */
 export function getExistingRecords(
   folderId: number
-): Map<string, { mtime: number; size: number; thumbPath: string | null }> {
+): Map<string, { mtime: number; size: number; thumbPath: string | null; hasExif: boolean }> {
   const rows = db
-    .prepare('SELECT path, mtime, size, thumb_path FROM photos WHERE folder_id = ?')
+    .prepare(
+      'SELECT path, mtime, size, thumb_path, make, taken_at, gps_lat FROM photos WHERE folder_id = ?'
+    )
     .all(folderId) as Array<{
     path: string
     mtime: number | null
     size: number | null
     thumb_path: string | null
+    make: string | null
+    taken_at: number | null
+    gps_lat: number | null
   }>
-  const map = new Map<string, { mtime: number; size: number; thumbPath: string | null }>()
+  const map = new Map<
+    string,
+    { mtime: number; size: number; thumbPath: string | null; hasExif: boolean }
+  >()
   for (const r of rows) {
-    map.set(r.path, { mtime: r.mtime ?? 0, size: r.size ?? 0, thumbPath: r.thumb_path })
+    map.set(r.path, {
+      mtime: r.mtime ?? 0,
+      size: r.size ?? 0,
+      thumbPath: r.thumb_path,
+      hasExif: r.make != null || r.taken_at != null || r.gps_lat != null
+    })
   }
   return map
 }
