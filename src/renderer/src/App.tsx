@@ -944,6 +944,9 @@ function App(): React.JSX.Element {
             slideshowInterval={settings.slideshowInterval}
             slideshowLoop={settings.slideshowLoop}
             initialSideOpen={initialSideOpen}
+            basemapId={effectiveBasemap}
+            osmProxyVersion={osmProxyVersion}
+            theme={resolvedTheme}
             onSideOpenChange={handleLightboxSideOpenChange}
             onClose={() => setLightbox(null)}
             onNavigate={(i) => setLightbox((s) => (s ? { ...s, index: i } : s))}

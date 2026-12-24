@@ -1,7 +1,8 @@
 import { formatBytes, formatDateTime } from '../utils/format'
 import RatingStars from './RatingStars'
 import Icon from './Icons'
-import type { Photo } from '../../../shared/types'
+import MiniPhotoMap from './MiniPhotoMap'
+import type { BasemapId, Photo } from '../../../shared/types'
 
 interface Props {
   photo: Photo
@@ -10,12 +11,15 @@ interface Props {
   zoom: number
   fitMode: 'fit' | 'actual'
   sideOpen: boolean
+  basemapId: BasemapId
+  osmProxyVersion: number
+  theme: 'light' | 'dark'
   onToggleSide: () => void
   onSetRating: (photo: Photo, rating: number) => void
   onSetFavorite: (photo: Photo, favorite: boolean) => void
 }
 
-/** 大图预览右侧信息面板：文件名、评分收藏、EXIF 详情、缩放指示 */
+/** 大图预览右侧信息面板：文件名、评分收藏、EXIF 详情、缩放指示与迷你位置地图 */
 function LightboxSidePanel({
   photo,
   index,
@@ -23,16 +27,19 @@ function LightboxSidePanel({
   zoom,
   fitMode,
   sideOpen,
+  basemapId,
+  osmProxyVersion,
+  theme,
   onToggleSide,
   onSetRating,
   onSetFavorite
 }: Props): React.JSX.Element {
-  const gpsText =
-    photo.gpsLat != null && photo.gpsLng != null
-      ? `${photo.gpsLat.toFixed(6)}, ${photo.gpsLng.toFixed(6)}${
-          photo.gpsAlt != null ? `，海拔 ${photo.gpsAlt.toFixed(1)}m` : ''
-        }`
-      : '无 GPS 信息'
+  const hasGps = photo.gpsLat != null && photo.gpsLng != null
+  const gpsText = hasGps
+    ? `${photo.gpsLat!.toFixed(6)}, ${photo.gpsLng!.toFixed(6)}${
+        photo.gpsAlt != null ? `，海拔 ${photo.gpsAlt.toFixed(1)}m` : ''
+      }`
+    : '无 GPS 信息'
 
   if (!sideOpen) {
     return (
@@ -109,8 +116,6 @@ function LightboxSidePanel({
           </span>
           <span className="detail-label">文件大小</span>
           <span className="detail-value">{formatBytes(photo.size)}</span>
-          <span className="detail-label">位置</span>
-          <span className="detail-value">{gpsText}</span>
           <span className="detail-label">路径</span>
           <span
             className="detail-value detail-path"
@@ -123,7 +128,17 @@ function LightboxSidePanel({
           >
             {photo.path}
           </span>
+          <span className="detail-label">位置</span>
+          <span className="detail-value">{gpsText}</span>
         </div>
+        {hasGps && (
+          <MiniPhotoMap
+            photo={photo}
+            basemapId={basemapId}
+            osmProxyVersion={osmProxyVersion}
+            theme={theme}
+          />
+        )}
       </div>
     </aside>
   )

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type {
+  BasemapId,
   LightboxDoubleClickMode,
   LightboxWheelMode,
   Photo,
@@ -26,6 +27,12 @@ interface Props {
   slideshowLoop: boolean
   /** 初始右侧信息栏是否展开 */
   initialSideOpen: boolean
+  /** 右侧迷你地图使用的底图 */
+  basemapId: BasemapId
+  /** OSM 代理变更计数 */
+  osmProxyVersion: number
+  /** 当前生效的界面主题 */
+  theme: 'light' | 'dark'
   onSideOpenChange: (open: boolean) => void
   onClose: () => void
   onNavigate: (index: number) => void
@@ -46,6 +53,9 @@ function Lightbox({
   slideshowInterval,
   slideshowLoop,
   initialSideOpen,
+  basemapId,
+  osmProxyVersion,
+  theme,
   onSideOpenChange,
   onClose,
   onNavigate,
@@ -712,6 +722,9 @@ function Lightbox({
         zoom={zoom}
         fitMode={fitMode}
         sideOpen={sideOpen}
+        basemapId={basemapId}
+        osmProxyVersion={osmProxyVersion}
+        theme={theme}
         onToggleSide={toggleSide}
         onSetRating={onSetRating}
         onSetFavorite={onSetFavorite}
