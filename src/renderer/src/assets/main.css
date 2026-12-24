@@ -899,13 +899,12 @@
   max-height: 100%;
   object-fit: contain;
   border-radius: 2px;
-  transform-origin: center center;
-  transition: transform 0.08s ease-out;
 }
 
 /* 原始尺寸模式 */
 .lightbox-img.actual-size {
   object-fit: unset;
+  border-radius: 0;
   image-rendering: auto;
 }
 

@@ -43,6 +43,45 @@ interface Props {
 /** 缩放模式 */
 type FitMode = 'fit' | 'actual'
 
+interface StageMetrics {
+  sw: number
+  sh: number
+  padL: number
+  padR: number
+  padT: number
+  padB: number
+}
+
+function readStageMetrics(stage: HTMLElement): StageMetrics {
+  const rect = stage.getBoundingClientRect()
+  const cs = getComputedStyle(stage)
+  return {
+    sw: rect.width,
+    sh: rect.height,
+    padL: parseFloat(cs.paddingLeft) || 0,
+    padR: parseFloat(cs.paddingRight) || 0,
+    padT: parseFloat(cs.paddingTop) || 0,
+    padB: parseFloat(cs.paddingBottom) || 0
+  }
+}
+
+/** 按舞台可用区域与图片自然像素尺寸计算 1x 基准显示尺寸 */
+function computeBaseDisplaySize(
+  stage: StageMetrics,
+  natW: number,
+  natH: number,
+  fitMode: FitMode
+): { baseW: number; baseH: number } {
+  if (fitMode === 'actual') {
+    return { baseW: natW, baseH: natH }
+  }
+  const availW = Math.max(0, stage.sw - stage.padL - stage.padR)
+  const availH = Math.max(0, stage.sh - stage.padT - stage.padB)
+  if (availW <= 0 || availH <= 0) return { baseW: natW, baseH: natH }
+  const fitScale = Math.min(1, availW / natW, availH / natH)
+  return { baseW: natW * fitScale, baseH: natH * fitScale }
+}
+
 function Lightbox({
   getPhoto,
   index,
@@ -93,12 +132,37 @@ function Lightbox({
   // 滚轮翻页节流（防止滚轮事件过密）
   const wheelLockRef = useRef(false)
   const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  // 图片元素引用（用于计算图片缩放/1:1 模式下是否溢出舞台）
+  // 图片元素引用与已加载自然尺寸（按路径标记，切换照片后自动失效）
   const imgRef = useRef<HTMLImageElement>(null)
-  // 图片加载完成标记（触发重新计算溢出状态）
-  const [imgReady, setImgReady] = useState(0)
-  // 1:1 模式下图片是否溢出舞台（溢出时可拖动平移）
-  const [overflow, setOverflow] = useState(false)
+  const [loadedImg, setLoadedImg] = useState<{ path: string; w: number; h: number } | null>(null)
+  const [stageMetrics, setStageMetrics] = useState<StageMetrics | null>(null)
+
+  // 监听舞台尺寸变化（窗口缩放、全屏切换、右侧信息栏展开/收起）
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const sync = (): void => {
+      const next = readStageMetrics(stage)
+      setStageMetrics((cur) =>
+        cur &&
+        Math.abs(cur.sw - next.sw) < 0.5 &&
+        Math.abs(cur.sh - next.sh) < 0.5 &&
+        cur.padL === next.padL &&
+        cur.padR === next.padR &&
+        cur.padT === next.padT &&
+        cur.padB === next.padB
+          ? cur
+          : next
+      )
+    }
+    const raf = requestAnimationFrame(sync)
+    const ro = new ResizeObserver(sync)
+    ro.observe(stage)
+    return () => {
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+    }
+  }, [photo?.id, sideOpen, isFullscreen])
 
   // 同步并订阅窗口原生全屏状态
   useEffect(() => {
@@ -138,10 +202,16 @@ function Lightbox({
     toastTimerRef.current = setTimeout(() => setToast(null), 2000)
   }, [])
 
-  // 图片加载完成后触发重新计算溢出
-  const onImgLoad = useCallback((): void => {
-    setImgReady((n) => n + 1)
-  }, [])
+  // 图片加载完成后记录自然像素尺寸（现代 Chromium 已自动应用 EXIF 旋转方向）
+  const onImgLoad = useCallback(
+    (e: React.SyntheticEvent<HTMLImageElement>): void => {
+      const el = e.currentTarget
+      if (photo && el.naturalWidth > 0 && el.naturalHeight > 0) {
+        setLoadedImg({ path: photo.path, w: el.naturalWidth, h: el.naturalHeight })
+      }
+    },
+    [photo]
+  )
 
   // 切图重置缩放与平移
   const resetView = useCallback(() => {
@@ -359,36 +429,33 @@ function Lightbox({
   ])
 
   // 拖拽平移：zoom>1 或 1:1 模式下图片溢出舞台时启用
-  /** 统一计算平移约束（基于固定中心原点 50% 50% 及舞台内边距），fit/1:1 模式一致且无跳变 */
+  /** 统一计算平移约束（基于自然尺寸与布局宽高，不依赖 CSS transform，避免 GPU 分块合成黑线） */
   const clampOffset = useCallback(
     (tx: number, ty: number, targetZoom: number = zoom): { x: number; y: number } => {
       const stage = stageRef.current
       const img = imgRef.current
       if (!stage || !img) return { x: tx, y: ty }
-      const rect = stage.getBoundingClientRect()
-      const sw = rect.width
-      const sh = rect.height
-      if (sw === 0 || sh === 0) return { x: 0, y: 0 }
+      const m = readStageMetrics(stage)
+      if (m.sw === 0 || m.sh === 0) return { x: 0, y: 0 }
+      const natW = img.naturalWidth
+      const natH = img.naturalHeight
+      if (natW <= 0 || natH <= 0) return { x: 0, y: 0 }
 
-      const iw = img.offsetWidth * targetZoom
-      const ih = img.offsetHeight * targetZoom
-      const cs = getComputedStyle(stage)
-      const padL = parseFloat(cs.paddingLeft) || 0
-      const padR = parseFloat(cs.paddingRight) || 0
-      const padT = parseFloat(cs.paddingTop) || 0
-      const padB = parseFloat(cs.paddingBottom) || 0
-      const leftSpace = padL + (sw - padL - padR) / 2
-      const rightSpace = sw - leftSpace
-      const topSpace = padT + (sh - padT - padB) / 2
-      const bottomSpace = sh - topSpace
+      const { baseW, baseH } = computeBaseDisplaySize(m, natW, natH, fitMode)
+      const iw = baseW * targetZoom
+      const ih = baseH * targetZoom
+      const leftSpace = m.padL + (m.sw - m.padL - m.padR) / 2
+      const rightSpace = m.sw - leftSpace
+      const topSpace = m.padT + (m.sh - m.padT - m.padB) / 2
+      const bottomSpace = m.sh - topSpace
 
       const clampedX =
-        iw <= sw ? 0 : Math.max(rightSpace - iw / 2, Math.min(iw / 2 - leftSpace, tx))
+        iw <= m.sw ? 0 : Math.max(rightSpace - iw / 2, Math.min(iw / 2 - leftSpace, tx))
       const clampedY =
-        ih <= sh ? 0 : Math.max(bottomSpace - ih / 2, Math.min(ih / 2 - topSpace, ty))
+        ih <= m.sh ? 0 : Math.max(bottomSpace - ih / 2, Math.min(ih / 2 - topSpace, ty))
       return { x: clampedX, y: clampedY }
     },
-    [zoom]
+    [zoom, fitMode]
   )
 
   // ===== 滚轮缩放 / 翻页（仅绑定在舞台元素，避免拦截右侧 EXIF 信息栏滚动） =====
@@ -451,26 +518,7 @@ function Lightbox({
     return () => stage.removeEventListener('wheel', onWheel)
   }, [next, prev, wheelMode, clampOffset])
 
-  // 1:1 模式下检测图片是否溢出舞台（溢出时可拖动平移）
-  useLayoutEffect(() => {
-    const check = (): void => {
-      if (fitMode !== 'actual') {
-        setOverflow(false)
-        return
-      }
-      const stage = stageRef.current
-      const img = imgRef.current
-      if (!stage || !img) {
-        setOverflow(false)
-        return
-      }
-      setOverflow(img.offsetWidth > stage.clientWidth || img.offsetHeight > stage.clientHeight)
-    }
-    const raf = requestAnimationFrame(check)
-    return () => cancelAnimationFrame(raf)
-  }, [fitMode, index, imgReady])
-
-  // 适应模式/图片就绪变化时把当前平移约束回合法范围（退到 1 倍自动归零）
+  // 适应模式/舞台尺寸/图片就绪变化时把当前平移约束回合法范围（退到 1 倍自动归零）
   // 用 rAF 延迟 setState，避免在 effect 中同步调用引起级联渲染
   useEffect(() => {
     const raf = requestAnimationFrame(() => {
@@ -481,7 +529,7 @@ function Lightbox({
       })
     })
     return () => cancelAnimationFrame(raf)
-  }, [zoom, fitMode, imgReady, clampOffset])
+  }, [zoom, fitMode, loadedImg, stageMetrics, clampOffset])
 
   if (!photo) {
     return (
@@ -493,6 +541,35 @@ function Lightbox({
     )
   }
 
+  const activeNatural = loadedImg && loadedImg.path === photo.path ? loadedImg : null
+  const sizedLayout =
+    (zoom > 1 || fitMode === 'actual') && activeNatural && stageMetrics
+      ? (() => {
+          const { baseW, baseH } = computeBaseDisplaySize(
+            stageMetrics,
+            activeNatural.w,
+            activeNatural.h,
+            fitMode
+          )
+          const dispW = Math.max(1, Math.round(baseW * zoom))
+          const dispH = Math.max(1, Math.round(baseH * zoom))
+          const centerX =
+            stageMetrics.padL + (stageMetrics.sw - stageMetrics.padL - stageMetrics.padR) / 2
+          const centerY =
+            stageMetrics.padT + (stageMetrics.sh - stageMetrics.padT - stageMetrics.padB) / 2
+          return {
+            dispW,
+            dispH,
+            left: Math.round(centerX + offset.x - dispW / 2),
+            top: Math.round(centerY + offset.y - dispH / 2)
+          }
+        })()
+      : null
+
+  const overflow =
+    sizedLayout != null &&
+    stageMetrics != null &&
+    (sizedLayout.dispW > stageMetrics.sw || sizedLayout.dispH > stageMetrics.sh)
   const isPanning = zoom > 1 || overflow
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (!isPanning || e.button !== 0) return
@@ -561,21 +638,28 @@ function Lightbox({
     }
   }
 
-  // 适应模式下的图片样式：1:1 模式使用自然像素尺寸（width/height: auto），避免 EXIF 竖拍图被数据库旧宽高拉扁
-  const imgStyle: React.CSSProperties =
-    fitMode === 'actual'
+  // 缩放或 1:1 模式采用真实布局宽高 + 整数坐标定位（无 CSS transform: scale），
+  // 彻底避免 Chromium GPU 合成层对非整数 scale 分块绘制时产生水平/垂直黑线缝隙，同时保持高清锐度
+  const imgStyle: React.CSSProperties | undefined = sizedLayout
+    ? {
+        position: 'absolute',
+        left: `${sizedLayout.left}px`,
+        top: `${sizedLayout.top}px`,
+        width: `${sizedLayout.dispW}px`,
+        height: `${sizedLayout.dispH}px`,
+        maxWidth: 'none',
+        maxHeight: 'none',
+        borderRadius: 0
+      }
+    : fitMode === 'actual'
       ? {
           maxWidth: 'none',
           maxHeight: 'none',
           width: 'auto',
           height: 'auto',
-          transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
-          transformOrigin: '50% 50%'
+          borderRadius: 0
         }
-      : {
-          transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
-          transformOrigin: '50% 50%'
-        }
+      : undefined
 
   return (
     <div className={`lightbox${isFullscreen ? ' fullscreen' : ''}`} onClick={onBackdropClick}>
