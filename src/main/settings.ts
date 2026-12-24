@@ -1,6 +1,6 @@
 import { session } from 'electron'
 import { readFileSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { isAbsolute, join, resolve } from 'path'
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
@@ -146,7 +146,15 @@ export function sanitizeSettings(raw: unknown, base: AppSettings = DEFAULT_SETTI
       : base.previewCacheLimitMb,
     diskIoMode: DISK_IO_MODES.has(r.diskIoMode as DiskIoMode)
       ? (r.diskIoMode as DiskIoMode)
-      : base.diskIoMode
+      : base.diskIoMode,
+    cacheDir:
+      typeof r.cacheDir === 'string'
+        ? r.cacheDir.trim() && isAbsolute(r.cacheDir.trim())
+          ? resolve(r.cacheDir.trim())
+          : r.cacheDir.trim() === ''
+            ? ''
+            : base.cacheDir
+        : base.cacheDir
   }
 }
 

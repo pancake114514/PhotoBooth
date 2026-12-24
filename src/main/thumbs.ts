@@ -1,12 +1,23 @@
 import { createHash } from 'crypto'
 import { cpus } from 'os'
-import { extname, join } from 'path'
+import { extname, isAbsolute, join, resolve, sep } from 'path'
 import { existsSync, mkdirSync } from 'fs'
-import { readFile, readdir, rename, stat, unlink } from 'fs/promises'
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rmdir,
+  stat,
+  statfs,
+  unlink,
+  writeFile
+} from 'fs/promises'
 import sharp from 'sharp'
 import heicDecode from 'heic-decode'
 import exifr from 'exifr'
-import type { DiskIoMode, StorageStats } from '../shared/types'
+import type { CacheMigrationProgress, DiskIoMode, StorageStats } from '../shared/types'
 
 // 单 sharp 实例限 1 线程，由外层按磁盘介质与 CPU 核数调度并发池，避免多线程争抢与机械硬盘磁头抖动
 sharp.concurrency(1)
@@ -68,20 +79,53 @@ export function clearThumbMemoryCache(): void {
   thumbMemCacheBytes = 0
 }
 
+let cacheBaseDir = ''
 let thumbsDir = ''
 let previewsDir = ''
 
-/** 在应用数据目录下创建缩略图 / 大图预览缓存目录 */
+/** 在指定根目录下初始化缩略图 / 大图预览缓存目录 */
 export function initThumbs(baseDir: string): void {
-  thumbsDir = join(baseDir, 'thumbs')
-  previewsDir = join(baseDir, 'previews')
-  mkdirSync(thumbsDir, { recursive: true })
-  mkdirSync(previewsDir, { recursive: true })
+  const resolved = resolve(baseDir)
+  const nextThumbs = join(resolved, 'thumbs')
+  const nextPreviews = join(resolved, 'previews')
+  mkdirSync(nextThumbs, { recursive: true })
+  mkdirSync(nextPreviews, { recursive: true })
+  cacheBaseDir = resolved
+  thumbsDir = nextThumbs
+  previewsDir = nextPreviews
   clearThumbMemoryCache()
+}
+
+/** 优先使用自定义缓存目录，若磁盘不可用或无权限则安全回退到默认目录 */
+export function initThumbsWithFallback(
+  preferredDir: string,
+  fallbackDir: string
+): { activeDir: string; fellBack: boolean } {
+  const trimmed = preferredDir.trim()
+  if (trimmed && isAbsolute(trimmed)) {
+    try {
+      initThumbs(trimmed)
+      return { activeDir: cacheBaseDir, fellBack: false }
+    } catch (err) {
+      console.warn('[thumbs] 自定义缓存目录不可用，回退到默认目录:', trimmed, err)
+      initThumbs(fallbackDir)
+      return { activeDir: cacheBaseDir, fellBack: true }
+    }
+  }
+  initThumbs(fallbackDir)
+  return { activeDir: cacheBaseDir, fellBack: false }
+}
+
+export function getCacheBaseDir(): string {
+  return cacheBaseDir
 }
 
 export function getThumbsDir(): string {
   return thumbsDir
+}
+
+export function getPreviewsDir(): string {
+  return previewsDir
 }
 
 // ---------- 缓存清理与统计 ----------
@@ -184,7 +228,10 @@ async function measureDir(dir: string): Promise<{ bytes: number; count: number }
 }
 
 /** 统计缩略图缓存、预览缓存与索引数据库的磁盘占用 */
-export async function getStorageStats(dbPath: string): Promise<StorageStats> {
+export async function getStorageStats(
+  dbPath: string,
+  defaultCacheDir?: string
+): Promise<StorageStats> {
   const [thumbs, previews] = await Promise.all([measureDir(thumbsDir), measureDir(previewsDir)])
   let dbBytes = 0
   for (const p of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
@@ -200,7 +247,344 @@ export async function getStorageStats(dbPath: string): Promise<StorageStats> {
     thumbsCount: thumbs.count,
     previewsBytes: previews.bytes,
     previewsCount: previews.count,
-    dbBytes
+    dbBytes,
+    cacheDir: cacheBaseDir,
+    defaultCacheDir: defaultCacheDir ? resolve(defaultCacheDir) : cacheBaseDir
+  }
+}
+
+// ---------- 缓存路径校验与安全迁移 ----------
+
+function normalizeComparePath(p: string): string {
+  const abs = resolve(p)
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
+function isSameOrChildPath(parent: string, child: string): boolean {
+  const a = normalizeComparePath(parent)
+  const b = normalizeComparePath(child)
+  if (a === b) return true
+  const prefix = a.endsWith(sep) ? a : a + sep
+  return b.startsWith(prefix)
+}
+
+function formatSizeBrief(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+/**
+ * 校验目标缓存路径是否合法且可写：
+ * 1. 必须为绝对路径且不同于当前缓存目录；
+ * 2. 不得与当前 thumbs/、previews/ 目录嵌套重叠；
+ * 3. 不得位于任何已添加的照片相册目录内（防止缓存文件被重复扫描为照片）；
+ * 4. 实际探针写入验证磁盘权限。
+ */
+export async function validateCacheTargetDir(
+  targetDir: string,
+  currentBaseDir: string,
+  photoFolderPaths: string[]
+): Promise<{ ok: true; resolved: string } | { ok: false; error: string }> {
+  const trimmed = targetDir.trim()
+  if (!trimmed || !isAbsolute(trimmed)) {
+    return { ok: false, error: '请选择有效的绝对目录路径' }
+  }
+  const resolved = resolve(trimmed)
+  const curBase = resolve(currentBaseDir)
+
+  if (normalizeComparePath(resolved) === normalizeComparePath(curBase)) {
+    return { ok: false, error: '所选目录与当前缓存路径相同' }
+  }
+
+  const oldThumbs = join(curBase, 'thumbs')
+  const oldPreviews = join(curBase, 'previews')
+  const newThumbs = join(resolved, 'thumbs')
+  const newPreviews = join(resolved, 'previews')
+  if (
+    isSameOrChildPath(oldThumbs, resolved) ||
+    isSameOrChildPath(oldPreviews, resolved) ||
+    isSameOrChildPath(newThumbs, oldThumbs) ||
+    isSameOrChildPath(newPreviews, oldPreviews)
+  ) {
+    return { ok: false, error: '目标目录与当前缓存子目录存在嵌套冲突，请选择其他目录' }
+  }
+
+  for (const folderPath of photoFolderPaths) {
+    if (isSameOrChildPath(folderPath, resolved)) {
+      return {
+        ok: false,
+        error: '缓存目录不能位于已添加的相册文件夹内，否则缩略图会被重复扫描为照片'
+      }
+    }
+  }
+
+  try {
+    await mkdir(resolved, { recursive: true })
+    const probe = join(
+      resolved,
+      `.photobooth-write-test.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`
+    )
+    await writeFile(probe, 'ok')
+    await unlink(probe).catch(() => {
+      // 探针清理失败时忽略
+    })
+  } catch {
+    return { ok: false, error: '目标目录不可写，请检查磁盘权限或选择其他位置' }
+  }
+
+  return { ok: true, resolved }
+}
+
+let migrating = false
+let migrationCancelRequested = false
+
+export function isCacheMigrating(): boolean {
+  return migrating
+}
+
+export function cancelCacheMigration(): void {
+  if (migrating) {
+    migrationCancelRequested = true
+  }
+}
+
+/** 等待当前进行中的缩略图生成、预览转码与缓存清理任务自然结束 */
+export async function waitForIdleCacheTasks(): Promise<void> {
+  for (let round = 0; round < 3; round++) {
+    const pending: Array<Promise<unknown>> = []
+    if (cleaning) pending.push(cleaning)
+    for (const p of thumbTasks.values()) pending.push(p)
+    for (const p of previewTasks.values()) pending.push(p)
+    if (pending.length === 0) break
+    await Promise.allSettled(pending)
+  }
+}
+
+interface MigrationEntry {
+  sub: 'thumbs' | 'previews'
+  name: string
+  src: string
+  dest: string
+  size: number
+}
+
+export interface MigrateCacheOptions {
+  /** 是否将现有缓存文件复制到新目录并清理旧文件；false 仅切换目录 */
+  migrateFiles: boolean
+  /** 系统默认缓存目录（清理空子目录时保护根目录，不删默认目录本身） */
+  defaultBaseDir: string
+  onProgress?: (p: CacheMigrationProgress) => void
+}
+
+export interface MigrateCacheResult {
+  canceled?: boolean
+  movedFiles: number
+  movedBytes: number
+  skippedCleanup: number
+  error?: string
+}
+
+/**
+ * 将缩略图与 HEIC 预览缓存安全切换/迁移到目标目录：
+ * - 先原子复制到目标目录（支持同名同体积断点跳过），全部校验完成后再切换配置并清理旧文件；
+ * - 迁移中途取消、磁盘满或出错时保留原缓存目录完好无损。
+ */
+export async function migrateCacheDirectory(
+  targetBaseDir: string,
+  opts: MigrateCacheOptions
+): Promise<MigrateCacheResult> {
+  if (migrating) {
+    return { error: '已有缓存迁移任务正在进行中', movedFiles: 0, movedBytes: 0, skippedCleanup: 0 }
+  }
+  migrating = true
+  migrationCancelRequested = false
+
+  const emit = (p: CacheMigrationProgress): void => {
+    opts.onProgress?.(p)
+  }
+
+  try {
+    emit({ phase: 'preparing', done: 0, total: 0, copiedBytes: 0, totalBytes: 0 })
+    await waitForIdleCacheTasks()
+
+    const oldBase = cacheBaseDir
+    const oldThumbs = thumbsDir
+    const oldPreviews = previewsDir
+    const nextBase = resolve(targetBaseDir)
+    const nextThumbs = join(nextBase, 'thumbs')
+    const nextPreviews = join(nextBase, 'previews')
+
+    if (!opts.migrateFiles) {
+      initThumbs(nextBase)
+      emit({ phase: 'done', done: 0, total: 0, copiedBytes: 0, totalBytes: 0 })
+      return { movedFiles: 0, movedBytes: 0, skippedCleanup: 0 }
+    }
+
+    // 1. 收集旧缓存目录下的全部有效文件
+    const entries: MigrationEntry[] = []
+    let totalBytes = 0
+    const collectSub = async (
+      sub: 'thumbs' | 'previews',
+      srcDir: string,
+      destDir: string
+    ): Promise<void> => {
+      if (!srcDir) return
+      let names: string[]
+      try {
+        names = await readdir(srcDir)
+      } catch {
+        return
+      }
+      for (const name of names) {
+        if (name.endsWith('.tmp')) continue
+        const src = join(srcDir, name)
+        try {
+          const st = await stat(src)
+          if (!st.isFile()) continue
+          entries.push({ sub, name, src, dest: join(destDir, name), size: st.size })
+          totalBytes += st.size
+        } catch {
+          // 忽略并发消失的文件
+        }
+      }
+    }
+
+    await collectSub('thumbs', oldThumbs, nextThumbs)
+    await collectSub('previews', oldPreviews, nextPreviews)
+
+    if (migrationCancelRequested) {
+      return { canceled: true, movedFiles: 0, movedBytes: 0, skippedCleanup: 0 }
+    }
+
+    await mkdir(nextThumbs, { recursive: true })
+    await mkdir(nextPreviews, { recursive: true })
+
+    // 2. 估算目标目录尚未存在的待复制字节数，并检查目标磁盘剩余空间
+    const toCopy = new Array<boolean>(entries.length).fill(true)
+    let bytesNeeded = 0
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]
+      try {
+        const st = await stat(entry.dest)
+        if (st.isFile() && st.size === entry.size) {
+          toCopy[i] = false
+          continue
+        }
+      } catch {
+        // 目标文件不存在：需要复制
+      }
+      bytesNeeded += entry.size
+    }
+
+    if (bytesNeeded > 0) {
+      try {
+        const fsInfo = await statfs(nextBase)
+        const freeBytes = Number(fsInfo.bavail) * Number(fsInfo.bsize)
+        const margin = 16 * 1024 * 1024
+        if (Number.isFinite(freeBytes) && freeBytes < bytesNeeded + margin) {
+          const msg = `目标磁盘剩余空间不足（可用 ${formatSizeBrief(freeBytes)}，迁移至少需要 ${formatSizeBrief(bytesNeeded)}）`
+          emit({
+            phase: 'error',
+            done: 0,
+            total: entries.length,
+            copiedBytes: 0,
+            totalBytes,
+            message: msg
+          })
+          return { error: msg, movedFiles: 0, movedBytes: 0, skippedCleanup: 0 }
+        }
+      } catch {
+        // 部分虚拟文件系统不支持 statfs：忽略预检，交由实际写入兜底
+      }
+    }
+
+    // 3. 受控并发原子复制（先写 .tmp 再 rename），中断或报错绝不破坏原目录
+    const total = entries.length
+    let done = 0
+    let copiedBytes = 0
+    let lastEmit = 0
+    let fatalError: string | null = null
+    let cursor = 0
+    const concurrency = Math.min(6, Math.max(2, maxThumbConcurrency))
+
+    emit({ phase: 'copying', done: 0, total, copiedBytes: 0, totalBytes })
+
+    const workers = Array.from({ length: Math.min(concurrency, Math.max(1, total)) }, async () => {
+      while (cursor < total) {
+        if (migrationCancelRequested || fatalError) return
+        const idx = cursor++
+        const entry = entries[idx]
+        if (toCopy[idx]) {
+          const tmp = `${entry.dest}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`
+          try {
+            await copyFile(entry.src, tmp)
+            await rename(tmp, entry.dest)
+          } catch (err) {
+            await unlink(tmp).catch(() => {
+              // 忽略临时文件清理失败
+            })
+            const code = (err as NodeJS.ErrnoException)?.code
+            if (code === 'ENOENT') {
+              // 源文件已消失：跳过不中断
+            } else if (code === 'ENOSPC') {
+              fatalError = '目标磁盘空间已满，已中止迁移并保留原缓存'
+              return
+            } else {
+              fatalError = `复制缓存文件失败（${code ?? '未知错误'}），已保留原缓存`
+              return
+            }
+          }
+        }
+        done++
+        copiedBytes += entry.size
+        const now = Date.now()
+        if (now - lastEmit >= 60 || done === total) {
+          lastEmit = now
+          emit({ phase: 'copying', done, total, copiedBytes, totalBytes })
+        }
+      }
+    })
+    await Promise.all(workers)
+
+    if (fatalError) {
+      emit({ phase: 'error', done, total, copiedBytes, totalBytes, message: fatalError })
+      return { error: fatalError, movedFiles: 0, movedBytes: 0, skippedCleanup: 0 }
+    }
+    if (migrationCancelRequested) {
+      return { canceled: true, movedFiles: 0, movedBytes: 0, skippedCleanup: 0 }
+    }
+
+    // 4. 全部复制完成，原子切换生效目录
+    initThumbs(nextBase)
+
+    // 5. 清理旧目录中已迁移的文件（单文件被占用时跳过，不阻塞成功）
+    emit({ phase: 'cleaning', done: total, total, copiedBytes: totalBytes, totalBytes })
+    let skippedCleanup = 0
+    for (const entry of entries) {
+      try {
+        await unlink(entry.src)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          skippedCleanup++
+        }
+      }
+    }
+    // 若旧目录不是默认 userData，顺手移除已清空的 thumbs/previews 子目录（绝不删除用户外层目录）
+    if (normalizeComparePath(oldBase) !== normalizeComparePath(opts.defaultBaseDir)) {
+      await rmdir(oldThumbs).catch(() => undefined)
+      await rmdir(oldPreviews).catch(() => undefined)
+    }
+
+    emit({ phase: 'done', done: total, total, copiedBytes: totalBytes, totalBytes })
+    return {
+      movedFiles: total,
+      movedBytes: totalBytes,
+      skippedCleanup
+    }
+  } finally {
+    migrating = false
+    migrationCancelRequested = false
   }
 }
 
@@ -222,11 +606,13 @@ async function clearDirSafe(dir: string, activeKeys: ReadonlySet<string>): Promi
 
 /** 清空大图预览缓存（避开正在生成的临时/活跃文件） */
 export async function clearPreviewsCache(): Promise<void> {
+  if (migrating) return
   await clearDirSafe(previewsDir, new Set(previewTasks.keys()))
 }
 
 /** 清空缩略图缓存（不影响数据库评分收藏，前端访问时按需自动重建） */
 export async function clearThumbsCache(): Promise<void> {
+  if (migrating) return
   clearThumbMemoryCache()
   await clearDirSafe(thumbsDir, new Set(thumbTasks.keys()))
 }

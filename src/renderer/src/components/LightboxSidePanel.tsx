@@ -112,7 +112,15 @@ function LightboxSidePanel({
           <span className="detail-label">位置</span>
           <span className="detail-value">{gpsText}</span>
           <span className="detail-label">路径</span>
-          <span className="detail-value detail-path" title={photo.path}>
+          <span
+            className="detail-value detail-path"
+            title={`${photo.path}\n右键可在资源管理器中定位或复制路径`}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              void window.api.photos.showContextMenu(photo.path, e.clientX, e.clientY)
+            }}
+          >
             {photo.path}
           </span>
         </div>

@@ -49,6 +49,17 @@ const api: Api = {
     clearPreviews: () => ipcRenderer.invoke('storage:clearPreviews'),
     clearThumbs: () => ipcRenderer.invoke('storage:clearThumbs'),
     openDataDir: () => ipcRenderer.invoke('storage:openDataDir'),
+    openCacheDir: () => ipcRenderer.invoke('storage:openCacheDir'),
+    chooseCacheDir: () => ipcRenderer.invoke('storage:chooseCacheDir'),
+    resetCacheDir: () => ipcRenderer.invoke('storage:resetCacheDir'),
+    cancelCacheMigration: () => ipcRenderer.invoke('storage:cancelCacheMigration'),
+    onCacheMigrationProgress: (cb) => {
+      const listener = (_e: Electron.IpcRendererEvent, p: Parameters<typeof cb>[0]): void => cb(p)
+      ipcRenderer.on('storage:migration-progress', listener)
+      return () => {
+        ipcRenderer.removeListener('storage:migration-progress', listener)
+      }
+    },
     exportUserData: () => ipcRenderer.invoke('storage:exportUserData'),
     importUserData: () => ipcRenderer.invoke('storage:importUserData')
   },

@@ -4,7 +4,9 @@ import {
   CELL_MIN,
   GRID_GAP,
   clampCell,
+  computeAnchoredScrollTop,
   computeGridMetrics,
+  computeMaxScroll,
   computeVirtualRange
 } from '../src/renderer/src/hooks/useGridReflow'
 
@@ -39,5 +41,36 @@ describe('virtual grid geometry', () => {
     expect(range.startIndex).toBe(0)
     expect(range.endIndex).toBe(5)
     expect(range.totalRows).toBe(1)
+  })
+
+  it('computeAnchoredScrollTop 缩放时保持锚点并按新行步长同步 scrollRow', () => {
+    const oldM = computeGridMetrics(1000, 132, GRID_GAP)
+    const nextM = computeGridMetrics(1000, 220, GRID_GAP)
+    const target = computeAnchoredScrollTop(
+      { index: 500, frac: 0.5, viewY: 300 },
+      17062,
+      nextM,
+      10000,
+      800
+    )
+    expect(target.anchored).toBe(true)
+    expect(target.scrollRow).toBe(Math.floor(target.scrollTop / nextM.stride))
+    // 用新 scrollRow 渲染出的窗口必须覆盖新 scrollTop 所在视口，不发生黑屏脱节
+    const range = computeVirtualRange(17062, nextM, target.scrollRow * nextM.stride, 800)
+    const firstCardTop = range.startRow * nextM.stride
+    const lastCardBottom = (range.endRow + 1) * nextM.stride
+    expect(firstCardTop).toBeLessThanOrEqual(target.scrollTop)
+    expect(lastCardBottom).toBeGreaterThanOrEqual(target.scrollTop + 800)
+    expect(target.scrollTop).toBeLessThanOrEqual(computeMaxScroll(17062, nextM, 800))
+    expect(oldM.cols).toBeGreaterThan(nextM.cols)
+  })
+
+  it('computeAnchoredScrollTop 在无有效锚点或缩小贴底时仍重算 scrollRow 且不越界', () => {
+    const nextM = computeGridMetrics(1000, 110, GRID_GAP)
+    const maxScroll = computeMaxScroll(500, nextM, 800)
+    const target = computeAnchoredScrollTop(null, 500, nextM, 999999, 800)
+    expect(target.anchored).toBe(false)
+    expect(target.scrollTop).toBe(maxScroll)
+    expect(target.scrollRow).toBe(Math.floor(maxScroll / nextM.stride))
   })
 })

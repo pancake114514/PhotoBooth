@@ -662,6 +662,8 @@
   overflow-y: auto;
   /* 拖动窗口 / 侧边栏期间布局宽度被冻结：放不下的卡片裁掉，不出现横向滚动条 */
   overflow-x: hidden;
+  /* 虚拟列表由 JS 精确控制锚点滚动，禁用浏览器自动 scroll anchoring 防止缩放重排时冲突 */
+  overflow-anchor: none;
   /* 隐藏原生滚动条（保留全部原生滚动能力），改由右侧悬浮滚动条呈现 */
   scrollbar-width: none;
   /* 顶部 0px 贴紧工具栏底线，左右 2px 细缝由虚拟网格坐标对齐，底部留白不贴死底边 */
@@ -1046,6 +1048,12 @@
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
   font-size: 11px;
   color: var(--text-2);
+  cursor: context-menu;
+  transition: color 0.15s ease;
+}
+
+.detail-path:hover {
+  color: var(--text-1);
 }
 
 /* 浮动圆形按钮：翻页、关闭（始终叠在纯黑舞台上方，保持浅色图标高对比度） */
@@ -1505,6 +1513,80 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-surface);
+}
+
+.settings-cache-dir {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-cache-dir-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-cache-dir-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-2);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.settings-path-text {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.settings-cache-dir-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-migration-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.settings-migration-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-migration-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-2);
+}
+
+.settings-migration-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width 0.15s ease;
 }
 
 .settings-storage-item {

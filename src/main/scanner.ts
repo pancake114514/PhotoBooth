@@ -1,9 +1,15 @@
-import { basename, extname, join } from 'path'
+import { basename, extname, join, resolve } from 'path'
 import { readdir, stat } from 'fs/promises'
 import { BrowserWindow } from 'electron'
 import { IMAGE_EXTS } from './constants'
 import { parseExif } from './exif'
-import { generateThumb, getThumbConcurrency, getThumbsDir, removeCacheFiles } from './thumbs'
+import {
+  generateThumb,
+  getPreviewsDir,
+  getThumbConcurrency,
+  getThumbsDir,
+  removeCacheFiles
+} from './thumbs'
 import {
   flushScanBatch,
   getExistingRecords,
@@ -18,6 +24,11 @@ import type { ScanProgress } from '../shared/types'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '$RECYCLE.BIN'])
 
+function normalizeScanPath(p: string): string {
+  const abs = resolve(p)
+  return process.platform === 'win32' ? abs.toLowerCase() : abs
+}
+
 function isImage(file: string): boolean {
   return IMAGE_EXTS.has(extname(file).toLowerCase())
 }
@@ -30,7 +41,13 @@ function sendProgress(p: ScanProgress): void {
 
 /** 递归遍历目录，收集所有图像文件路径。最大深度 30 防止极端嵌套。 */
 const MAX_DEPTH = 30
-async function walk(dir: string, out: string[], folderId: number, depth = 0): Promise<void> {
+async function walk(
+  dir: string,
+  out: string[],
+  folderId: number,
+  skipAbsDirs: ReadonlySet<string>,
+  depth = 0
+): Promise<void> {
   if (depth >= MAX_DEPTH || cancelFlags.get(folderId)) return
   let entries
   try {
@@ -43,7 +60,8 @@ async function walk(dir: string, out: string[], folderId: number, depth = 0): Pr
     const full = join(dir, e.name)
     if (e.isDirectory()) {
       if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue
-      await walk(full, out, folderId, depth + 1)
+      if (skipAbsDirs.has(normalizeScanPath(full))) continue
+      await walk(full, out, folderId, skipAbsDirs, depth + 1)
     } else if (e.isFile() && isImage(e.name)) {
       out.push(full)
     }
@@ -87,6 +105,15 @@ export function cancelAllScans(): void {
   }
 }
 
+/** 取消所有进行中的扫描并等待安全退出（迁移缓存目录前调用，防止扫描并发读写旧缓存） */
+export async function cancelAllScansAndWait(): Promise<void> {
+  cancelAllScans()
+  const running = Array.from(scanPromises.values())
+  if (running.length > 0) {
+    await Promise.allSettled(running)
+  }
+}
+
 /** 取消正在进行的扫描并等待其安全退出（移除相册前调用，避免外键冲突） */
 export async function cancelScanAndWait(folderId: number): Promise<void> {
   const running = scanPromises.get(folderId)
@@ -124,8 +151,11 @@ async function runScan(folderId: number, dir: string): Promise<void> {
   let done = 0
   try {
     sendProgress({ folderId, phase: 'walking', done: 0, total: 0 })
+    const skipAbsDirs = new Set<string>()
+    if (getThumbsDir()) skipAbsDirs.add(normalizeScanPath(getThumbsDir()))
+    if (getPreviewsDir()) skipAbsDirs.add(normalizeScanPath(getPreviewsDir()))
     const files: string[] = []
-    await walk(dir, files, folderId)
+    await walk(dir, files, folderId, skipAbsDirs)
     const total = files.length
 
     // 遍历阶段被取消

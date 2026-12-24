@@ -5,7 +5,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { registerSchemes, registerProtocols } from './protocols'
 import { closeDb, initDb } from './db'
-import { initThumbs, setDiskIoMode, setPreviewCacheLimitMb } from './thumbs'
+import { initThumbsWithFallback, setDiskIoMode, setPreviewCacheLimitMb } from './thumbs'
 import { registerIpc } from './ipc'
 import { getSettings, initSettings } from './settings'
 import { LAYOUT } from '../shared/types'
@@ -224,9 +224,10 @@ if (!gotLock) {
         optimizer.watchWindowShortcuts(window)
       })
 
-      initDb(join(app.getPath('userData'), 'photobooth.db'))
-      initThumbs(app.getPath('userData'))
-      await initSettings(app.getPath('userData'))
+      const userDataDir = app.getPath('userData')
+      initDb(join(userDataDir, 'photobooth.db'))
+      await initSettings(userDataDir)
+      initThumbsWithFallback(getSettings().cacheDir, userDataDir)
       // 同步 Electron 原生主题（标题栏、系统菜单与 prefers-color-scheme）
       nativeTheme.themeSource = getSettings().theme
       nativeTheme.on('updated', () => {

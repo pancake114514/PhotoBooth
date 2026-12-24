@@ -113,6 +113,8 @@ export interface AppSettings {
   autoScanOnStartup: AutoScanMode
   previewCacheLimitMb: PreviewCacheLimitMb
   diskIoMode: DiskIoMode
+  /** 自定义缓存根目录（存放 thumbs/ 与 previews/）；空字符串表示使用默认应用数据目录 */
+  cacheDir: string
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -129,7 +131,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   osmProxyUrl: '',
   autoScanOnStartup: 'off',
   previewCacheLimitMb: 200,
-  diskIoMode: 'balanced'
+  diskIoMode: 'balanced',
+  cacheDir: ''
 }
 
 export interface SettingsUpdateResult {
@@ -143,6 +146,32 @@ export interface StorageStats {
   previewsBytes: number
   previewsCount: number
   dbBytes: number
+  /** 当前实际生效的缓存根目录 */
+  cacheDir: string
+  /** 系统默认缓存根目录（userData） */
+  defaultCacheDir: string
+}
+
+export type CacheMigrationPhase = 'preparing' | 'copying' | 'cleaning' | 'done' | 'error'
+
+export interface CacheMigrationProgress {
+  phase: CacheMigrationPhase
+  done: number
+  total: number
+  copiedBytes: number
+  totalBytes: number
+  message?: string
+}
+
+export interface CacheDirChangeResult {
+  canceled?: boolean
+  migrated?: boolean
+  movedFiles?: number
+  movedBytes?: number
+  skippedCleanup?: number
+  settings?: AppSettings
+  stats?: StorageStats
+  error?: string
 }
 
 export interface BackupExportResult {
@@ -240,6 +269,11 @@ export interface Api {
     clearPreviews: () => Promise<StorageStats>
     clearThumbs: () => Promise<StorageStats>
     openDataDir: () => Promise<void>
+    openCacheDir: () => Promise<void>
+    chooseCacheDir: () => Promise<CacheDirChangeResult>
+    resetCacheDir: () => Promise<CacheDirChangeResult>
+    cancelCacheMigration: () => Promise<void>
+    onCacheMigrationProgress: (cb: (p: CacheMigrationProgress) => void) => () => void
     exportUserData: () => Promise<BackupExportResult>
     importUserData: () => Promise<BackupImportResult>
   }

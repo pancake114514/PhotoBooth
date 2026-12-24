@@ -956,6 +956,7 @@ function App(): React.JSX.Element {
         <SettingsModal
           settings={settings}
           onUpdate={handleUpdateSettings}
+          onSettingsSync={setSettings}
           onDataImported={reloadActive}
           onClose={() => setSettingsOpen(false)}
         />

@@ -21,15 +21,21 @@ import {
   scanFoldersSequential,
   cancelScan,
   cancelAllScans,
+  cancelAllScansAndWait,
   cancelScanAndWait
 } from './scanner'
 import {
+  cancelCacheMigration,
   clearPreviewsCache,
   clearThumbsCache,
+  getCacheBaseDir,
   getStorageStats,
+  isCacheMigrating,
+  migrateCacheDirectory,
   removeCacheFiles,
   setDiskIoMode,
-  setPreviewCacheLimitMb
+  setPreviewCacheLimitMb,
+  validateCacheTargetDir
 } from './thumbs'
 import { getSettings, updateSettings } from './settings'
 import {
@@ -37,6 +43,8 @@ import {
   type AppSettings,
   type BackupExportResult,
   type BackupImportResult,
+  type CacheDirChangeResult,
+  type CacheMigrationProgress,
   type PhotoListOptions,
   type SortBy
 } from '../shared/types'
@@ -367,23 +375,132 @@ export function registerIpc(): void {
     return res
   })
 
-  const getDbPath = (): string => join(app.getPath('userData'), 'photobooth.db')
+  const getDefaultCacheDir = (): string => app.getPath('userData')
+  const getDbPath = (): string => join(getDefaultCacheDir(), 'photobooth.db')
 
-  safeHandle('storage:stats', () => getStorageStats(getDbPath()))
+  const formatBytesSimple = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+  }
+
+  const sendMigrationProgress = (p: CacheMigrationProgress): void => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('storage:migration-progress', p)
+      }
+    }
+  }
+
+  const executeCacheDirChange = async (
+    targetDir: string,
+    persistValue: string,
+    win: BrowserWindow | undefined
+  ): Promise<CacheDirChangeResult> => {
+    if (isCacheMigrating()) {
+      return { error: '已有缓存迁移任务正在进行中' }
+    }
+    const defaultDir = getDefaultCacheDir()
+    const folderPaths = db.listFolders().map((f) => f.path)
+    const validated = await validateCacheTargetDir(targetDir, getCacheBaseDir(), folderPaths)
+    if (!validated.ok) {
+      return { error: validated.error }
+    }
+
+    const curStats = await getStorageStats(getDbPath(), defaultDir)
+    const totalFiles = curStats.thumbsCount + curStats.previewsCount
+    const totalBytes = curStats.thumbsBytes + curStats.previewsBytes
+    let migrateFiles = false
+
+    if (totalFiles > 0) {
+      const dialogOpts: Electron.MessageBoxOptions = {
+        type: 'question',
+        title: persistValue ? '更改缓存路径' : '恢复默认缓存路径',
+        message: '是否将现有缓存迁移到新目录？',
+        detail:
+          `目标目录：${validated.resolved}\n` +
+          `当前缓存：${totalFiles} 个文件（${formatBytesSimple(totalBytes)}）\n\n` +
+          '• 迁移并切换（推荐）：完整复制到新目录并清理旧缓存，无需重新生成。\n' +
+          '• 仅切换路径：不移动旧文件，浏览照片时在新目录按需重建缓存。',
+        buttons: ['迁移并切换', '仅切换路径', '取消'],
+        defaultId: 0,
+        cancelId: 2
+      }
+      const choice = win
+        ? await dialog.showMessageBox(win, dialogOpts)
+        : await dialog.showMessageBox(dialogOpts)
+      if (choice.response === 2) return { canceled: true }
+      migrateFiles = choice.response === 0
+    }
+
+    // 切换或迁移前先安全中止进行中的相册扫描，避免并发写入旧目录
+    await cancelAllScansAndWait()
+
+    const res = await migrateCacheDirectory(validated.resolved, {
+      migrateFiles,
+      defaultBaseDir: defaultDir,
+      onProgress: sendMigrationProgress
+    })
+    if (res.canceled) return { canceled: true }
+    if (res.error) return { error: res.error }
+
+    const updated = await updateSettings({ cacheDir: persistValue })
+    const nextStats = await getStorageStats(getDbPath(), defaultDir)
+    return {
+      migrated: migrateFiles,
+      movedFiles: res.movedFiles,
+      movedBytes: res.movedBytes,
+      skippedCleanup: res.skippedCleanup,
+      settings: updated.settings,
+      stats: nextStats
+    }
+  }
+
+  safeHandle('storage:stats', () => getStorageStats(getDbPath(), getDefaultCacheDir()))
 
   safeHandle('storage:clearPreviews', async () => {
     await clearPreviewsCache()
-    return getStorageStats(getDbPath())
+    return getStorageStats(getDbPath(), getDefaultCacheDir())
   })
 
   safeHandle('storage:clearThumbs', async () => {
     await clearThumbsCache()
-    return getStorageStats(getDbPath())
+    return getStorageStats(getDbPath(), getDefaultCacheDir())
   })
 
   safeHandle('storage:openDataDir', async () => {
-    const err = await shell.openPath(app.getPath('userData'))
+    const err = await shell.openPath(getDefaultCacheDir())
     if (err) console.error('[open-data-dir]', err)
+  })
+
+  safeHandle('storage:openCacheDir', async () => {
+    const err = await shell.openPath(getCacheBaseDir() || getDefaultCacheDir())
+    if (err) console.error('[open-cache-dir]', err)
+  })
+
+  safeHandle('storage:chooseCacheDir', async (): Promise<CacheDirChangeResult> => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const defaultDir = getDefaultCacheDir()
+    const res = await dialog.showOpenDialog(win, {
+      title: '选择缓存目录',
+      defaultPath: getCacheBaseDir() || defaultDir,
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true }
+    const chosen = res.filePaths[0]
+    const isDefault = normalizeFsPath(chosen) === normalizeFsPath(defaultDir)
+    return executeCacheDirChange(chosen, isDefault ? '' : resolve(chosen), win)
+  })
+
+  safeHandle('storage:resetCacheDir', async (): Promise<CacheDirChangeResult> => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const defaultDir = getDefaultCacheDir()
+    return executeCacheDirChange(defaultDir, '', win)
+  })
+
+  safeHandle('storage:cancelCacheMigration', () => {
+    cancelCacheMigration()
   })
 
   safeHandle('storage:exportUserData', async (): Promise<BackupExportResult> => {

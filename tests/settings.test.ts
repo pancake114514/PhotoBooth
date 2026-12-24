@@ -89,7 +89,8 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
         lastBasemap: 'osm',
         autoScanOnStartup: 'active',
         previewCacheLimitMb: 500,
-        diskIoMode: 'hdd'
+        diskIoMode: 'hdd',
+        cacheDir: tmpdir()
       },
       DEFAULT_SETTINGS
     )
@@ -103,6 +104,7 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
     expect(out.autoScanOnStartup).toBe('active')
     expect(out.previewCacheLimitMb).toBe(500)
     expect(out.diskIoMode).toBe('hdd')
+    expect(out.cacheDir).toBe(tmpdir().replace(/[\\/]+$/, '') || tmpdir())
 
     const fallback = sanitizeSettings(
       {
@@ -112,7 +114,8 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
         lastBasemap: 'remember',
         autoScanOnStartup: 'always',
         previewCacheLimitMb: 999,
-        diskIoMode: 'tape'
+        diskIoMode: 'tape',
+        cacheDir: 'relative/invalid'
       },
       DEFAULT_SETTINGS
     )
@@ -123,6 +126,7 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
     expect(fallback.autoScanOnStartup).toBe(DEFAULT_SETTINGS.autoScanOnStartup)
     expect(fallback.previewCacheLimitMb).toBe(DEFAULT_SETTINGS.previewCacheLimitMb)
     expect(fallback.diskIoMode).toBe(DEFAULT_SETTINGS.diskIoMode)
+    expect(fallback.cacheDir).toBe('')
   })
 })
 

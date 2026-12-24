@@ -71,6 +71,50 @@ export function computeGridMetrics(
   return { cols, tileSize, stride: tileSize + gap }
 }
 
+/** 计算给定内容高度与视口高度下的最大可滚动像素偏移 */
+export function computeMaxScroll(
+  itemCount: number,
+  metrics: GridMetrics,
+  viewportHeight: number
+): number {
+  const { cols, stride } = metrics
+  const totalRows = Math.ceil(itemCount / cols)
+  const contentHeight = totalRows > 0 ? totalRows * stride - GRID_GAP : 0
+  return Math.max(0, contentHeight - Math.max(0, viewportHeight))
+}
+
+/**
+ * 按锚点与目标布局参数计算夹紧后的目标 scrollTop 与对应 scrollRow：
+ * - 有有效锚点时：保持指针/顶部照片在视口内相对位置不变，并按新内容高度夹紧；
+ * - 无有效锚点时：夹紧当前 scrollTop 并按新行步长重算 scrollRow，防止缩放后视口脱节黑屏。
+ */
+export function computeAnchoredScrollTop(
+  anchor: { index: number; frac: number; viewY: number } | null,
+  itemCount: number,
+  nextMetrics: GridMetrics,
+  currentScrollTop: number,
+  viewportHeight: number
+): { scrollTop: number; scrollRow: number; anchored: boolean } {
+  const maxScroll = computeMaxScroll(itemCount, nextMetrics, viewportHeight)
+  const stride = nextMetrics.stride
+  if (anchor && anchor.index >= 0 && anchor.index < itemCount && stride > 0) {
+    const row = Math.floor(anchor.index / nextMetrics.cols)
+    const raw = row * stride + anchor.frac * nextMetrics.tileSize - anchor.viewY
+    const scrollTop = Math.min(maxScroll, Math.max(0, raw))
+    return {
+      scrollTop,
+      scrollRow: Math.max(0, Math.floor(scrollTop / stride)),
+      anchored: true
+    }
+  }
+  const scrollTop = Math.min(maxScroll, Math.max(0, currentScrollTop))
+  return {
+    scrollTop,
+    scrollRow: stride > 0 ? Math.max(0, Math.floor(scrollTop / stride)) : 0,
+    anchored: false
+  }
+}
+
 /** 计算虚拟化渲染窗口（起止行、起止索引与总内容高度） */
 export function computeVirtualRange(
   itemCount: number,
@@ -158,8 +202,11 @@ export function useVirtualGrid(
   const totalCountRef = useRef(totalCount)
   const getItemRef = useRef(getItem)
   const cellRef = useRef(cell)
+  const pendingCellRef = useRef(cell)
   const zoomRef = useRef(cell)
   const scrollTopRef = useRef(0)
+  const scrollRowRef = useRef(scrollRow)
+  const syncRowRafRef = useRef(0)
 
   /** 重排前快照（id → 旧坐标）与旧 scrollTop，用于执行 O(visible) FLIP 动画 */
   const prevPosRef = useRef<Map<number, Rect>>(new Map())
@@ -176,23 +223,21 @@ export function useVirtualGrid(
   )
   const rangeRef = useRef(range)
 
-  useEffect(() => {
+  // 必须在 DOM 提交阶段（早于 grid.scrollTo 与浏览器派发 scroll 事件）同步更新全部 ref：
+  // 否则 grid.scrollTo 触发的 scroll 事件会用旧 stride 除新 scrollTop，导致 scrollRow 错位整屏黑掉
+  useLayoutEffect(() => {
     totalCountRef.current = totalCount
-  }, [totalCount])
-  useEffect(() => {
     getItemRef.current = getItem
-  }, [getItem])
-  useEffect(() => {
     layoutWidthRef.current = layoutWidth
-  }, [layoutWidth])
-  useEffect(() => {
     cellRef.current = cell
-    zoomRef.current = cell
-  }, [cell])
-  useEffect(() => {
+    pendingCellRef.current = cell
+    if (clampCell(zoomRef.current) !== cell) {
+      zoomRef.current = cell
+    }
     metricsRef.current = metrics
     rangeRef.current = range
-  }, [metrics, range])
+    scrollRowRef.current = scrollRow
+  }, [totalCount, getItem, layoutWidth, cell, metrics, range, scrollRow])
 
   /** 用纯数学快照当前可见区间内已加载卡片的坐标（零 DOM 读取） */
   const snapshotVisible = useCallback((el: HTMLElement): void => {
@@ -225,18 +270,6 @@ export function useVirtualGrid(
     prevScrollRef.current = curScroll
   }, [])
 
-  /** 按锚点与新布局参数 O(1) 预先计算目标 scrollTop，避免缩放/重排出现单帧白块 */
-  const computeAnchoredScroll = useCallback(
-    (anchor: Anchor | null, nextWidth: number, nextCell: number): number | null => {
-      if (!anchor || anchor.index < 0 || anchor.index >= totalCountRef.current) return null
-      const nextM = computeGridMetrics(nextWidth, nextCell)
-      const row = Math.floor(anchor.index / nextM.cols)
-      const nextY = row * nextM.stride
-      return Math.max(0, nextY + anchor.frac * nextM.tileSize - anchor.viewY)
-    },
-    []
-  )
-
   /** 结束宽度拖动冻结：按顶部可见卡片锚定并一次性重排 */
   const settle = useCallback(
     (el: HTMLElement): void => {
@@ -256,18 +289,18 @@ export function useVirtualGrid(
         topIdx >= 0 ? { index: topIdx, frac: 0, viewY: topRow * curM.stride - curScroll } : null
 
       snapshotVisible(el)
-      const nextScroll = computeAnchoredScroll(anchor, nextWidth, cellRef.current)
-      const nextM = computeGridMetrics(nextWidth, cellRef.current)
-      if (nextScroll != null) {
-        pendingScrollRef.current = nextScroll
-        scrollTopRef.current = nextScroll
-        setScrollRow(Math.floor(nextScroll / nextM.stride))
+      const nextM = computeGridMetrics(nextWidth, pendingCellRef.current)
+      const target = computeAnchoredScrollTop(anchor, count, nextM, curScroll, el.clientHeight)
+      if (target.anchored || Math.abs(target.scrollTop - curScroll) > 0.5) {
+        pendingScrollRef.current = target.scrollTop
       }
+      scrollTopRef.current = target.scrollTop
+      setScrollRow((cur) => (cur === target.scrollRow ? cur : target.scrollRow))
       pendingFlipRef.current = true
       layoutWidthRef.current = nextWidth
       setLayoutWidth(nextWidth)
     },
-    [snapshotVisible, computeAnchoredScroll]
+    [snapshotVisible]
   )
 
   // 网格容器更换（首次挂载、从空态或地图切回）时重置快照状态
@@ -278,6 +311,12 @@ export function useVirtualGrid(
     pendingFlipRef.current = false
     initializedWidthRef.current = false
     scrollTopRef.current = 0
+    return () => {
+      if (syncRowRafRef.current) {
+        cancelAnimationFrame(syncRowRafRef.current)
+        syncRowRafRef.current = 0
+      }
+    }
   }, [grid])
 
   // 布局提交后：应用锚定 scrollTop 并对可见 DOM 卡片执行 FLIP 动画
@@ -285,8 +324,23 @@ export function useVirtualGrid(
     if (!grid) return
     if (pendingScrollRef.current != null) {
       grid.scrollTo({ top: pendingScrollRef.current })
-      scrollTopRef.current = grid.scrollTop
       pendingScrollRef.current = null
+    }
+    const actualTop = grid.scrollTop
+    scrollTopRef.current = actualTop
+    // 兜底对齐：若容器重挂载或浏览器边界夹紧导致实际 scrollTop 与 scrollRow 偏离，在下一帧自动纠正
+    if (metrics.stride > 0) {
+      const actualRow = Math.max(0, Math.floor(actualTop / metrics.stride))
+      if (actualRow !== scrollRowRef.current) {
+        if (syncRowRafRef.current) cancelAnimationFrame(syncRowRafRef.current)
+        syncRowRafRef.current = requestAnimationFrame(() => {
+          syncRowRafRef.current = 0
+          const curStride = metricsRef.current.stride
+          if (curStride <= 0) return
+          const syncedRow = Math.max(0, Math.floor(grid.scrollTop / curStride))
+          setScrollRow((cur) => (cur === syncedRow ? cur : syncedRow))
+        })
+      }
     }
     if (!pendingFlipRef.current) return
     pendingFlipRef.current = false
@@ -412,7 +466,7 @@ export function useVirtualGrid(
       }
       const targetWidth = latestWidthRef.current
       const widthChanged = Math.abs(targetWidth - layoutWidthRef.current) >= 0.5
-      if (nextCell === cellRef.current && !widthChanged) return
+      if (nextCell === pendingCellRef.current && !widthChanged) return
 
       const count = totalCountRef.current
       const curM = metricsRef.current
@@ -432,27 +486,39 @@ export function useVirtualGrid(
           : null
 
       snapshotVisible(grid)
-      const nextScroll = computeAnchoredScroll(anchor, targetWidth, nextCell)
       const nextM = computeGridMetrics(targetWidth, nextCell)
-      if (nextScroll != null) {
-        pendingScrollRef.current = nextScroll
-        scrollTopRef.current = nextScroll
-        setScrollRow(Math.floor(nextScroll / nextM.stride))
+      const target = computeAnchoredScrollTop(
+        anchor,
+        count,
+        nextM,
+        grid.scrollTop,
+        grid.clientHeight
+      )
+      if (nextCell === cellRef.current && !widthChanged) {
+        pendingScrollRef.current = null
+        pendingFlipRef.current = false
+      } else {
+        pendingScrollRef.current =
+          target.anchored || Math.abs(target.scrollTop - grid.scrollTop) > 0.5
+            ? target.scrollTop
+            : null
+        pendingFlipRef.current = true
       }
-      pendingFlipRef.current = true
+      scrollTopRef.current = target.scrollTop
+      setScrollRow((cur) => (cur === target.scrollRow ? cur : target.scrollRow))
 
       if (widthChanged) {
         layoutWidthRef.current = targetWidth
         setLayoutWidth(targetWidth)
       }
-      if (nextCell !== cellRef.current) {
-        cellRef.current = nextCell
+      if (nextCell !== pendingCellRef.current) {
+        pendingCellRef.current = nextCell
         onCellChange(nextCell)
       }
     }
     grid.addEventListener('wheel', onWheel, { passive: false })
     return () => grid.removeEventListener('wheel', onWheel)
-  }, [grid, onCellChange, snapshotVisible, computeAnchoredScroll])
+  }, [grid, onCellChange, snapshotVisible])
 
   return { metrics, range }
 }

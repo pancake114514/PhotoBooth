@@ -1,10 +1,16 @@
-import { app, net, protocol } from 'electron'
+import { net, protocol } from 'electron'
 import { basename, extname, isAbsolute, join } from 'path'
 import { pathToFileURL } from 'url'
 import { existsSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { findPathByThumbPath, hasPhotoPath } from './db'
-import { generateThumb, getCachedThumbBuffer, getPreviewPath, putCachedThumbBuffer } from './thumbs'
+import {
+  generateThumb,
+  getCachedThumbBuffer,
+  getPreviewPath,
+  getThumbsDir,
+  putCachedThumbBuffer
+} from './thumbs'
 import { IMAGE_EXTS } from './constants'
 
 const THUMB_HEADERS = {
@@ -23,8 +29,6 @@ export function registerSchemes(): void {
 
 /** app ready 之后调用 */
 export function registerProtocols(): void {
-  const thumbsDir = join(app.getPath('userData'), 'thumbs')
-
   // thumbs://thumb/<cacheFileName>?v=<mtime> —— 缩略图缓存文件
   // 命中时直接 readFile + 强缓存头返回；缺失时按视口优先（LIFO）按需重建，避免裂图
   protocol.handle('thumbs', async (req) => {
@@ -36,7 +40,7 @@ export function registerProtocols(): void {
     if (memHit) {
       return new Response(memHit, { status: 200, headers: THUMB_HEADERS })
     }
-    const file = join(thumbsDir, name)
+    const file = join(getThumbsDir(), name)
     try {
       const buf = new Uint8Array(await readFile(file))
       putCachedThumbBuffer(name, buf)
@@ -56,7 +60,7 @@ export function registerProtocols(): void {
       }
       if (res.thumbPath) {
         try {
-          const buf = new Uint8Array(await readFile(file))
+          const buf = new Uint8Array(await readFile(join(getThumbsDir(), name)))
           putCachedThumbBuffer(name, buf)
           return new Response(buf, { status: 200, headers: THUMB_HEADERS })
         } catch {
