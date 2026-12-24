@@ -61,6 +61,9 @@ export function initDb(dbPath: string): void {
   db = new Database(dbPath)
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
+  db.pragma('temp_store = MEMORY')
+  db.pragma('cache_size = -32000')
+  db.pragma('mmap_size = 268435456')
   db.exec(SCHEMA)
   const currentVersion = db.pragma('user_version', { simple: true }) as number
   if (currentVersion < SCHEMA_VERSION) {
@@ -247,6 +250,9 @@ export function listPhotos(
       )
       .all(...params, safeLimit, safeOffset)
   )
+  if (opts.skipCount) {
+    return { photos, total: -1 }
+  }
   const { total } = db
     .prepare(`SELECT COUNT(*) AS total FROM photos WHERE ${whereSql}`)
     .get(...params) as { total: number }

@@ -7,6 +7,7 @@ import {
   type AutoScanMode,
   type BasemapId,
   type DefaultBasemapMode,
+  type DiskIoMode,
   type LightboxDoubleClickMode,
   type LightboxSidePanelMode,
   type LightboxWheelMode,
@@ -36,6 +37,7 @@ const DEFAULT_BASEMAP_MODES = new Set<DefaultBasemapMode>([
 const PROXY_MODES = new Set<OsmProxyMode>(['system', 'custom'])
 const AUTO_SCAN_MODES = new Set<AutoScanMode>(['off', 'active', 'all'])
 const PREVIEW_CACHE_LIMITS = new Set<PreviewCacheLimitMb>([200, 500, 1024])
+const DISK_IO_MODES = new Set<DiskIoMode>(['hdd', 'balanced', 'ssd'])
 
 const PROXY_SCHEMES: Record<string, string> = {
   'http:': 'PROXY',
@@ -141,7 +143,10 @@ export function sanitizeSettings(raw: unknown, base: AppSettings = DEFAULT_SETTI
       : base.autoScanOnStartup,
     previewCacheLimitMb: PREVIEW_CACHE_LIMITS.has(r.previewCacheLimitMb as PreviewCacheLimitMb)
       ? (r.previewCacheLimitMb as PreviewCacheLimitMb)
-      : base.previewCacheLimitMb
+      : base.previewCacheLimitMb,
+    diskIoMode: DISK_IO_MODES.has(r.diskIoMode as DiskIoMode)
+      ? (r.diskIoMode as DiskIoMode)
+      : base.diskIoMode
   }
 }
 

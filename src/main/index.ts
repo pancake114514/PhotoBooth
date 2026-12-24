@@ -5,7 +5,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { registerSchemes, registerProtocols } from './protocols'
 import { closeDb, initDb } from './db'
-import { initThumbs, setPreviewCacheLimitMb } from './thumbs'
+import { initThumbs, setDiskIoMode, setPreviewCacheLimitMb } from './thumbs'
 import { registerIpc } from './ipc'
 import { getSettings, initSettings } from './settings'
 import { LAYOUT } from '../shared/types'
@@ -235,7 +235,8 @@ if (!gotLock) {
           if (!win.isDestroyed()) win.setBackgroundColor(bg)
         }
       })
-      // 按已保存的预览缓存上限初始化并执行一次启动期缓存容量检查
+      // 按已保存的预览缓存上限与磁盘读写模式初始化并执行一次启动期缓存容量检查
+      setDiskIoMode(getSettings().diskIoMode)
       setPreviewCacheLimitMb(getSettings().previewCacheLimitMb)
       registerProtocols()
       registerIpc()

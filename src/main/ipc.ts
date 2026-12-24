@@ -28,6 +28,7 @@ import {
   clearThumbsCache,
   getStorageStats,
   removeCacheFiles,
+  setDiskIoMode,
   setPreviewCacheLimitMb
 } from './thumbs'
 import { getSettings, updateSettings } from './settings'
@@ -90,6 +91,9 @@ function sanitizePhotoListOptions(raw: unknown): PhotoListOptions {
   }
   if (typeof r.search === 'string' && r.search.trim()) {
     out.search = r.search.slice(0, 200)
+  }
+  if (r.skipCount === true) {
+    out.skipCount = true
   }
   return out
 }
@@ -348,6 +352,9 @@ export function registerIpc(): void {
     if (!res.error && patch && typeof patch === 'object') {
       if ('previewCacheLimitMb' in patch) {
         setPreviewCacheLimitMb(res.settings.previewCacheLimitMb)
+      }
+      if ('diskIoMode' in patch) {
+        setDiskIoMode(res.settings.diskIoMode)
       }
       if ('theme' in patch) {
         nativeTheme.themeSource = res.settings.theme

@@ -92,6 +92,9 @@ export type AutoScanMode = 'off' | 'active' | 'all'
 /** 大图预览缓存容量上限（MB） */
 export type PreviewCacheLimitMb = 200 | 500 | 1024
 
+/** 磁盘读写并发策略：机械硬盘低并发防磁头抖动 / 标准 / 固态硬盘高并发 */
+export type DiskIoMode = 'hdd' | 'balanced' | 'ssd'
+
 export interface AppSettings {
   theme: ThemeMode
   lightboxWheelMode: LightboxWheelMode
@@ -109,6 +112,7 @@ export interface AppSettings {
   osmProxyUrl: string
   autoScanOnStartup: AutoScanMode
   previewCacheLimitMb: PreviewCacheLimitMb
+  diskIoMode: DiskIoMode
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -124,7 +128,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   osmProxyMode: 'system',
   osmProxyUrl: '',
   autoScanOnStartup: 'off',
-  previewCacheLimitMb: 200
+  previewCacheLimitMb: 200,
+  diskIoMode: 'balanced'
 }
 
 export interface SettingsUpdateResult {
@@ -167,6 +172,8 @@ export interface PhotoListOptions {
   sortBy?: SortBy
   /** 文件名关键字搜索 */
   search?: string
+  /** 已知总数时跳过重复的 SELECT COUNT(*) 统计（此时返回 total = -1） */
+  skipCount?: boolean
 }
 
 export interface PhotoPage {

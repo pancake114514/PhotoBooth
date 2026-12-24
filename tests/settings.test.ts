@@ -88,7 +88,8 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
         defaultBasemap: 'remember',
         lastBasemap: 'osm',
         autoScanOnStartup: 'active',
-        previewCacheLimitMb: 500
+        previewCacheLimitMb: 500,
+        diskIoMode: 'hdd'
       },
       DEFAULT_SETTINGS
     )
@@ -101,6 +102,7 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
     expect(out.lastBasemap).toBe('osm')
     expect(out.autoScanOnStartup).toBe('active')
     expect(out.previewCacheLimitMb).toBe(500)
+    expect(out.diskIoMode).toBe('hdd')
 
     const fallback = sanitizeSettings(
       {
@@ -109,7 +111,8 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
         defaultBasemap: 'google',
         lastBasemap: 'remember',
         autoScanOnStartup: 'always',
-        previewCacheLimitMb: 999
+        previewCacheLimitMb: 999,
+        diskIoMode: 'tape'
       },
       DEFAULT_SETTINGS
     )
@@ -119,6 +122,7 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
     expect(fallback.lastBasemap).toBe(DEFAULT_SETTINGS.lastBasemap)
     expect(fallback.autoScanOnStartup).toBe(DEFAULT_SETTINGS.autoScanOnStartup)
     expect(fallback.previewCacheLimitMb).toBe(DEFAULT_SETTINGS.previewCacheLimitMb)
+    expect(fallback.diskIoMode).toBe(DEFAULT_SETTINGS.diskIoMode)
   })
 })
 

@@ -331,20 +331,23 @@ function App(): React.JSX.Element {
       pageIndex: number,
       seq: number,
       replaceAll = false
-    ): Promise<void> => {
-      if (pageIndex < 0) return
-      if (!replaceAll && inflightPagesRef.current.has(pageIndex)) return
+    ): Promise<number> => {
+      if (pageIndex < 0) return -1
+      if (!replaceAll && inflightPagesRef.current.has(pageIndex)) return -1
       inflightPagesRef.current.add(pageIndex)
       try {
+        const queryOpts = replaceAll ? optsRef.current : { ...optsRef.current, skipCount: true }
         const page = await window.api.photos.list(
           folderId,
           pageIndex * PAGE_SIZE,
           PAGE_SIZE,
-          optsRef.current
+          queryOpts
         )
-        if (seq !== loadSeq.current) return // 已被更新的作用域/筛选取代
-        totalRef.current = page.total
-        setTotal(page.total)
+        if (seq !== loadSeq.current) return -1 // 已被更新的作用域/筛选取代
+        if (page.total >= 0) {
+          totalRef.current = page.total
+          setTotal(page.total)
+        }
         setPhotoPages((prev) => {
           const next = replaceAll
             ? { [pageIndex]: page.photos }
@@ -352,6 +355,7 @@ function App(): React.JSX.Element {
           photoPagesRef.current = next
           return next
         })
+        return page.total
       } finally {
         if (seq === loadSeq.current) {
           inflightPagesRef.current.delete(pageIndex)
@@ -362,7 +366,7 @@ function App(): React.JSX.Element {
     []
   )
 
-  /** 重置网格稀疏缓存并拉取第 0 页（获取最新 total 供滚动条立即撑满全长） */
+  /** 重置网格稀疏缓存并拉取第 0 页（同时后台预取第 1 页，消除首次下滑跨页停顿） */
   const resetGridAndLoad = useCallback(
     async (folderId: number | null, clearImmediately: boolean): Promise<void> => {
       const seq = ++loadSeq.current
@@ -374,7 +378,10 @@ function App(): React.JSX.Element {
         setTotal(0)
       }
       setLoading(true)
-      await fetchGridPage(folderId, 0, seq, true)
+      const fetchedTotal = await fetchGridPage(folderId, 0, seq, true)
+      if (seq === loadSeq.current && fetchedTotal > PAGE_SIZE) {
+        void fetchGridPage(folderId, 1, seq, false)
+      }
     },
     [fetchGridPage]
   )

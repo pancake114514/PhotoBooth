@@ -137,8 +137,14 @@ async function runScan(folderId: number, dir: string): Promise<void> {
     scanBegin(folderId)
     sendProgress({ folderId, phase: 'processing', done: 0, total })
 
-    // 增量扫描：已存在且 mtime/size 未变化的文件跳过 EXIF/缩略图处理
+    // 增量扫描：一次性快照缩略图目录文件名集合，避免对每张照片逐一 stat() 缩略图目录
     const existing = getExistingRecords(folderId)
+    let existingThumbs: Set<string>
+    try {
+      existingThumbs = new Set(await readdir(getThumbsDir()))
+    } catch {
+      existingThumbs = new Set()
+    }
     let skipped = 0
     const BATCH_SIZE = 50
     let pendingRecords: PhotoRecord[] = []
@@ -169,16 +175,8 @@ async function runScan(folderId: number, dir: string): Promise<void> {
         const mtime = Math.floor(st.mtimeMs)
         const prev = existing.get(filePath)
         // 增量跳过：文件未变化 且 缩略图缓存仍存在（缓存被清理后重新生成）
-        let thumbExists = false
-        if (prev != null && prev.thumbPath != null) {
-          try {
-            await stat(join(getThumbsDir(), prev.thumbPath))
-            thumbExists = true
-          } catch {
-            thumbExists = false
-          }
-        }
-        if (cancelFlags.get(folderId)) return
+        const thumbExists =
+          prev != null && prev.thumbPath != null && existingThumbs.has(prev.thumbPath)
         if (prev && prev.mtime === mtime && prev.size === st.size && thumbExists) {
           // 历史 HEIC/HEIF 若此前因 ftypheix 未解析出 EXIF，仅补跑 EXIF 并回填，无需重新生成缩略图
           const ext = extname(filePath).toLowerCase()

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'url'
 import { existsSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { findPathByThumbPath, hasPhotoPath } from './db'
-import { generateThumb, getPreviewPath } from './thumbs'
+import { generateThumb, getCachedThumbBuffer, getPreviewPath, putCachedThumbBuffer } from './thumbs'
 import { IMAGE_EXTS } from './constants'
 
 const THUMB_HEADERS = {
@@ -32,10 +32,15 @@ export function registerProtocols(): void {
     if (!/^[0-9a-f]{40}\.jpg$/i.test(name)) {
       return new Response('Not found', { status: 404 })
     }
+    const memHit = getCachedThumbBuffer(name)
+    if (memHit) {
+      return new Response(memHit, { status: 200, headers: THUMB_HEADERS })
+    }
     const file = join(thumbsDir, name)
     try {
-      const buf = await readFile(file)
-      return new Response(new Uint8Array(buf), { status: 200, headers: THUMB_HEADERS })
+      const buf = new Uint8Array(await readFile(file))
+      putCachedThumbBuffer(name, buf)
+      return new Response(buf, { status: 200, headers: THUMB_HEADERS })
     } catch {
       // 缓存缺失：若请求在读取前已取消（快速滚动离屏）直接跳过
       if (req.signal?.aborted) {
@@ -51,8 +56,9 @@ export function registerProtocols(): void {
       }
       if (res.thumbPath) {
         try {
-          const buf = await readFile(file)
-          return new Response(new Uint8Array(buf), { status: 200, headers: THUMB_HEADERS })
+          const buf = new Uint8Array(await readFile(file))
+          putCachedThumbBuffer(name, buf)
+          return new Response(buf, { status: 200, headers: THUMB_HEADERS })
         } catch {
           // 刚生成的文件读取失败，走下方回退
         }

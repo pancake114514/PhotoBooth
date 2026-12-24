@@ -3,6 +3,7 @@ import type {
   AppSettings,
   AutoScanMode,
   DefaultBasemapMode,
+  DiskIoMode,
   LightboxDoubleClickMode,
   LightboxSidePanelMode,
   LightboxWheelMode,
@@ -57,6 +58,12 @@ const AUTO_SCAN_OPTIONS: Array<{ value: AutoScanMode; label: string }> = [
   { value: 'off', label: '关闭' },
   { value: 'active', label: '当前相册' },
   { value: 'all', label: '全部相册' }
+]
+
+const DISK_IO_OPTIONS: Array<{ value: DiskIoMode; label: string }> = [
+  { value: 'hdd', label: '机械硬盘' },
+  { value: 'balanced', label: '标准' },
+  { value: 'ssd', label: '固态硬盘' }
 ]
 
 const BASEMAP_OPTIONS: Array<{ value: DefaultBasemapMode; label: string }> = [
@@ -465,6 +472,33 @@ function SettingsModal({ settings, onUpdate, onDataImported, onClose }: Props): 
                     aria-checked={settings.autoScanOnStartup === o.value}
                     className={settings.autoScanOnStartup === o.value ? 'on' : ''}
                     onClick={() => void onUpdate({ autoScanOnStartup: o.value })}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="settings-row">
+              <div className="settings-label">
+                <span>照片存储介质</span>
+                <span className="settings-desc">
+                  {settings.diskIoMode === 'hdd'
+                    ? '机械硬盘模式：限制为 2 并发顺序读取，避免磁头频繁寻道抖动'
+                    : settings.diskIoMode === 'ssd'
+                      ? '固态硬盘模式：最高 8 并发加速扫描与缩略图重建'
+                      : '标准模式：4 并发均衡调度'}
+                </span>
+              </div>
+              <div className="seg" role="radiogroup" aria-label="照片存储介质">
+                {DISK_IO_OPTIONS.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.diskIoMode === o.value}
+                    className={settings.diskIoMode === o.value ? 'on' : ''}
+                    onClick={() => void onUpdate({ diskIoMode: o.value })}
                   >
                     {o.label}
                   </button>

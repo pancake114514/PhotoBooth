@@ -6,15 +6,66 @@ import { readFile, readdir, rename, stat, unlink } from 'fs/promises'
 import sharp from 'sharp'
 import heicDecode from 'heic-decode'
 import exifr from 'exifr'
-import type { StorageStats } from '../shared/types'
+import type { DiskIoMode, StorageStats } from '../shared/types'
 
-// 单 sharp 实例限 1 线程，由外层按 CPU 核数并发池调度，避免多线程争抢（实测吞吐提升 4x+）
+// 单 sharp 实例限 1 线程，由外层按磁盘介质与 CPU 核数调度并发池，避免多线程争抢与机械硬盘磁头抖动
 sharp.concurrency(1)
 
-const MAX_THUMB_CONCURRENCY = Math.max(4, Math.min(cpus().length, 8))
+const SSD_MAX_CONCURRENCY = Math.max(4, Math.min(cpus().length, 8))
+let maxThumbConcurrency = 4
 
 export function getThumbConcurrency(): number {
-  return MAX_THUMB_CONCURRENCY
+  return maxThumbConcurrency
+}
+
+/** 按磁盘类型调整并发数：机械硬盘限 2 并发防磁头频繁寻道，标准 4，固态硬盘最高 8 */
+export function setDiskIoMode(mode: DiskIoMode): void {
+  const next = mode === 'hdd' ? 2 : mode === 'ssd' ? SSD_MAX_CONCURRENCY : 4
+  maxThumbConcurrency = next
+  // 调高并发上限时立即唤醒队列中等待的任务
+  while (activeThumbWorkers < maxThumbConcurrency) {
+    const entry = urgentWaitQueue.pop() ?? bgWaitQueue.shift()
+    if (!entry) break
+    entry.grant()
+  }
+}
+
+// ---------- 主进程缩略图内存 LRU 缓存（32MB） ----------
+// 避免频繁滚动/回滚时反复对上万个小文件做 NTFS open/readFile（同时减少杀软实时扫描开销）
+const THUMB_MEM_CACHE_LIMIT = 32 * 1024 * 1024
+const thumbMemCache = new Map<string, Uint8Array<ArrayBuffer>>()
+let thumbMemCacheBytes = 0
+
+export function getCachedThumbBuffer(name: string): Uint8Array<ArrayBuffer> | null {
+  const hit = thumbMemCache.get(name)
+  if (!hit) return null
+  // 刷新 LRU 顺序（移到尾部）
+  thumbMemCache.delete(name)
+  thumbMemCache.set(name, hit)
+  return hit
+}
+
+export function putCachedThumbBuffer(name: string, buf: Uint8Array<ArrayBuffer>): void {
+  if (buf.byteLength === 0 || buf.byteLength > 2 * 1024 * 1024) return
+  const prev = thumbMemCache.get(name)
+  if (prev) {
+    thumbMemCacheBytes -= prev.byteLength
+    thumbMemCache.delete(name)
+  }
+  thumbMemCache.set(name, buf)
+  thumbMemCacheBytes += buf.byteLength
+  while (thumbMemCacheBytes > THUMB_MEM_CACHE_LIMIT && thumbMemCache.size > 0) {
+    const oldestKey = thumbMemCache.keys().next().value
+    if (oldestKey === undefined) break
+    const oldest = thumbMemCache.get(oldestKey)
+    thumbMemCache.delete(oldestKey)
+    if (oldest) thumbMemCacheBytes -= oldest.byteLength
+  }
+}
+
+export function clearThumbMemoryCache(): void {
+  thumbMemCache.clear()
+  thumbMemCacheBytes = 0
 }
 
 let thumbsDir = ''
@@ -26,6 +77,7 @@ export function initThumbs(baseDir: string): void {
   previewsDir = join(baseDir, 'previews')
   mkdirSync(thumbsDir, { recursive: true })
   mkdirSync(previewsDir, { recursive: true })
+  clearThumbMemoryCache()
 }
 
 export function getThumbsDir(): string {
@@ -175,6 +227,7 @@ export async function clearPreviewsCache(): Promise<void> {
 
 /** 清空缩略图缓存（不影响数据库评分收藏，前端访问时按需自动重建） */
 export async function clearThumbsCache(): Promise<void> {
+  clearThumbMemoryCache()
   await clearDirSafe(thumbsDir, new Set(thumbTasks.keys()))
 }
 
@@ -185,6 +238,11 @@ export async function clearThumbsCache(): Promise<void> {
 export function removeCacheFiles(filePaths: string[]): void {
   for (const p of filePaths) {
     const key = thumbFileName(p)
+    const mem = thumbMemCache.get(key)
+    if (mem) {
+      thumbMemCacheBytes -= mem.byteLength
+      thumbMemCache.delete(key)
+    }
     // 缩略图缓存：sha1.jpg
     void unlink(join(thumbsDir, key)).catch(() => {
       // 文件不存在或被占用：忽略
@@ -209,7 +267,8 @@ export interface ThumbResult {
   height: number | null
 }
 
-const THUMB_SIZE = 512
+// 网格卡片最大边长 320px，384px 兼顾高分屏清晰度与体积/解码速度（较 512px 像素量减少 ~44%）
+const THUMB_SIZE = 384
 /** 单张缩略图生成超时毫秒数：sharp 对损坏/极大文件可能挂起，超时后返回 null */
 const THUMB_TIMEOUT = 30_000
 
@@ -246,7 +305,7 @@ function acquireThumbSlot(
   signal?: AbortSignal
 ): Promise<boolean> {
   if (signal?.aborted) return Promise.resolve(false)
-  if (activeThumbWorkers < MAX_THUMB_CONCURRENCY) {
+  if (activeThumbWorkers < maxThumbConcurrency) {
     activeThumbWorkers++
     return Promise.resolve(true)
   }
@@ -275,6 +334,7 @@ function acquireThumbSlot(
 
 function releaseThumbSlot(): void {
   activeThumbWorkers--
+  if (activeThumbWorkers >= maxThumbConcurrency) return
   // 优先响应最新进入视口的前台请求（LIFO），前台空闲时再推进后台扫描（FIFO）
   const next = urgentWaitQueue.pop() ?? bgWaitQueue.shift()
   if (next) next.grant()
@@ -338,7 +398,7 @@ function resizeThumb(img: ReturnType<typeof sharp>, thumbPath: string): Promise<
       withoutEnlargement: true,
       fastShrinkOnLoad: true
     })
-    .jpeg({ quality: 82 })
+    .jpeg({ quality: 80 })
   return atomicToFile(pipeline, join(thumbsDir, thumbPath))
 }
 

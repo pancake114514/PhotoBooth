@@ -8,7 +8,7 @@ export const CELL_DEFAULT = 132
 /** 卡片间距与左右外缝（px），与 main.css --grid-gap 保持一致 */
 export const GRID_GAP = 2
 /** 视口上下额外预渲染行数，保证快速滚动无白块且提前触发缩略图加载 */
-export const OVERSCAN_ROWS = 4
+export const OVERSCAN_ROWS = 5
 
 /** 宽度停止变化多久后解锁布局（ms）。系统不给渲染进程"拖动结束"事件，用防抖近似 */
 const SETTLE_MS = 200
