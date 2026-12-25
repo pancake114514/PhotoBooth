@@ -1085,29 +1085,29 @@
   background: var(--bg-surface);
 }
 
-/* 浮动圆形按钮：液态玻璃半透明质感，仅在鼠标移动时柔和显现 */
+/* 浮动圆形按钮：暗调液态玻璃半透明质感，仅在鼠标移动时柔和显现 */
 .lb-round {
   width: 40px;
   height: 40px;
   z-index: 12;
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 50%;
   background:
     linear-gradient(
       155deg,
-      rgba(255, 255, 255, 0.22) 0%,
-      rgba(255, 255, 255, 0.06) 50%,
-      rgba(255, 255, 255, 0.12) 100%
+      rgba(255, 255, 255, 0.13) 0%,
+      rgba(255, 255, 255, 0.03) 50%,
+      rgba(255, 255, 255, 0.07) 100%
     ),
-    rgba(18, 18, 22, 0.26);
-  backdrop-filter: blur(22px) saturate(1.85) brightness(1.06);
-  -webkit-backdrop-filter: blur(22px) saturate(1.85) brightness(1.06);
+    rgba(14, 14, 18, 0.36);
+  backdrop-filter: blur(22px) saturate(1.6) brightness(0.98);
+  -webkit-backdrop-filter: blur(22px) saturate(1.6) brightness(0.98);
   box-shadow:
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.22),
-    0 6px 20px rgba(0, 0, 0, 0.28),
-    0 1px 3px rgba(0, 0, 0, 0.2);
-  color: rgba(255, 255, 255, 0.94);
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.16),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.32),
+    0 6px 20px rgba(0, 0, 0, 0.32),
+    0 1px 3px rgba(0, 0, 0, 0.24);
+  color: rgba(255, 255, 255, 0.92);
   opacity: 0;
   pointer-events: none;
   transition:
@@ -1129,20 +1129,20 @@
 }
 
 .lb-round:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.38);
+  border-color: rgba(255, 255, 255, 0.2);
   background:
     linear-gradient(
       155deg,
-      rgba(255, 255, 255, 0.3) 0%,
-      rgba(255, 255, 255, 0.1) 50%,
-      rgba(255, 255, 255, 0.18) 100%
+      rgba(255, 255, 255, 0.18) 0%,
+      rgba(255, 255, 255, 0.06) 50%,
+      rgba(255, 255, 255, 0.11) 100%
     ),
-    rgba(24, 24, 30, 0.34);
+    rgba(20, 20, 26, 0.44);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.55),
-    inset 0 -1px 1px rgba(0, 0, 0, 0.2),
-    0 8px 24px rgba(0, 0, 0, 0.34),
-    0 1px 4px rgba(0, 0, 0, 0.24);
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.3),
+    0 8px 24px rgba(0, 0, 0, 0.36),
+    0 1px 4px rgba(0, 0, 0, 0.26);
   transform: scale(1.05);
 }
 
