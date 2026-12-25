@@ -36,8 +36,8 @@ const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
 ]
 
 const WHEEL_OPTIONS: Array<{ value: LightboxWheelMode; label: string }> = [
-  { value: 'navigate', label: '翻页' },
-  { value: 'zoom', label: '缩放' }
+  { value: 'zoom', label: '缩放' },
+  { value: 'navigate', label: '翻页' }
 ]
 
 const DOUBLE_CLICK_OPTIONS: Array<{ value: LightboxDoubleClickMode; label: string }> = [
@@ -442,7 +442,7 @@ function SettingsModal({
                 <span className="settings-desc">
                   {settings.lightboxWheelMode === 'navigate'
                     ? '普通滚轮翻页，按住 Ctrl + 滚轮缩放'
-                    : '普通滚轮直接缩放，使用方向键或按钮翻页'}
+                    : '普通滚轮直接缩放，使用左右方向键或按钮翻页'}
                 </span>
               </div>
               <div className="seg" role="radiogroup" aria-label="大图滚轮行为">

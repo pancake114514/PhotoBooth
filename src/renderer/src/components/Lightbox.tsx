@@ -116,6 +116,11 @@ function Lightbox({
   const [dragging, setDragging] = useState(false)
   const dragStartRef = useRef<{ px: number; py: number; ox: number; oy: number } | null>(null)
   const didDragRef = useRef(false)
+  // 浮动液态玻璃控件显隐：初始隐藏，仅在鼠标移动时显现，静止后自动淡出
+  const [controlsVisible, setControlsVisible] = useState(false)
+  const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const hoveringControlRef = useRef(false)
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
   // 空白背景单击关闭延迟器：用于区分单击关闭与双击全屏/1:1，避免第一下就关闭并点穿到下方网格
   const backdropClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -186,12 +191,48 @@ function Lightbox({
     }
   }, [])
 
+  const clearControlsTimer = useCallback((): void => {
+    if (controlsTimerRef.current) {
+      clearTimeout(controlsTimerRef.current)
+      controlsTimerRef.current = null
+    }
+  }, [])
+
+  const scheduleHideControls = useCallback(
+    (delay = 1600): void => {
+      clearControlsTimer()
+      if (hoveringControlRef.current) return
+      controlsTimerRef.current = setTimeout(() => {
+        controlsTimerRef.current = null
+        setControlsVisible(false)
+      }, delay)
+    },
+    [clearControlsTimer]
+  )
+
+  const revealControls = useCallback((): void => {
+    setControlsVisible(true)
+    scheduleHideControls(1600)
+  }, [scheduleHideControls])
+
+  const onControlPointerEnter = useCallback((): void => {
+    hoveringControlRef.current = true
+    clearControlsTimer()
+    setControlsVisible(true)
+  }, [clearControlsTimer])
+
+  const onControlPointerLeave = useCallback((): void => {
+    hoveringControlRef.current = false
+    scheduleHideControls(1000)
+  }, [scheduleHideControls])
+
   // 卸载时清理挂起的定时器
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
       if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current)
       if (backdropClickTimerRef.current) clearTimeout(backdropClickTimerRef.current)
+      if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current)
     }
   }, [])
 
@@ -265,7 +306,10 @@ function Lightbox({
     const nextOpen = !sideOpen
     setSideOpen(nextOpen)
     onSideOpenChange(nextOpen)
-  }, [sideOpen, onSideOpenChange])
+    // 展开信息栏会卸载 .side-toggle，主动复位悬停态避免浮动按钮常驻
+    hoveringControlRef.current = false
+    scheduleHideControls(1200)
+  }, [sideOpen, onSideOpenChange, scheduleHideControls])
 
   // ===== 幻灯片播放 =====
   const stopSlideshow = useCallback(() => {
@@ -534,8 +578,10 @@ function Lightbox({
   if (!photo) {
     return (
       <div className={`lightbox${isFullscreen ? ' fullscreen' : ''}`} onClick={handleClose}>
-        <div className="lightbox-stage">
-          <div className="loading">加载中…</div>
+        <div className="lightbox-main">
+          <div className="lightbox-stage">
+            <div className="loading">加载中…</div>
+          </div>
         </div>
       </div>
     )
@@ -587,13 +633,34 @@ function Lightbox({
   }
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>): void => {
     const d = dragStartRef.current
-    if (!d) return
-    const dx = e.clientX - d.px
-    const dy = e.clientY - d.py
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) didDragRef.current = true
-    const v = clampOffset(d.ox + dx, d.oy + dy)
-    offsetRef.current = v
-    setOffset(v)
+    if (d) {
+      const dx = e.clientX - d.px
+      const dy = e.clientY - d.py
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        didDragRef.current = true
+        // 拖拽平移大图时主动收起浮动按钮，避免遮挡画面
+        if (controlsVisible) {
+          clearControlsTimer()
+          setControlsVisible(false)
+        }
+      }
+      const v = clampOffset(d.ox + dx, d.oy + dy)
+      offsetRef.current = v
+      setOffset(v)
+      return
+    }
+    if (!(e.target as HTMLElement).closest('.lb-round')) {
+      hoveringControlRef.current = false
+    }
+    const last = lastPointerRef.current
+    if (!last || Math.hypot(e.clientX - last.x, e.clientY - last.y) >= 2) {
+      lastPointerRef.current = { x: e.clientX, y: e.clientY }
+      revealControls()
+    }
+  }
+  const onStagePointerLeave = (): void => {
+    lastPointerRef.current = null
+    scheduleHideControls(260)
   }
   const onPointerEnd = (e: React.PointerEvent<HTMLDivElement>): void => {
     if (!dragStartRef.current) return
@@ -626,9 +693,9 @@ function Lightbox({
     }, 260)
   }
 
-  // 双击行为：尊重设置（切换全屏 / 切换 1:1 原始尺寸）；忽略翻页/工具栏按钮上的连点冒泡
+  // 双击行为：尊重设置（切换全屏 / 切换 1:1 原始尺寸）；忽略翻页/关闭按钮上的连点冒泡
   const onDoubleClick = (e: React.MouseEvent): void => {
-    if ((e.target as HTMLElement).closest('button, .lb-toolbar')) return
+    if ((e.target as HTMLElement).closest('button')) return
     cancelBackdropClick()
     e.stopPropagation()
     if (doubleClickMode === 'actual') {
@@ -662,89 +729,110 @@ function Lightbox({
       : undefined
 
   return (
-    <div className={`lightbox${isFullscreen ? ' fullscreen' : ''}`} onClick={onBackdropClick}>
-      <div
-        className={`lightbox-stage${isPanning ? ' pannable' : ''}${dragging ? ' dragging' : ''}`}
-        ref={stageRef}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        onDoubleClick={onDoubleClick}
-      >
-        <img
-          ref={imgRef}
-          className={`lightbox-img${fitMode === 'actual' ? ' actual-size' : ''}`}
-          src={window.api.photoUrl(photo.path)}
-          alt={photo.filename}
-          style={imgStyle}
-          onClick={(e) => e.stopPropagation()}
-          onLoad={onImgLoad}
-          draggable={false}
-          onContextMenu={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            void window.api.photos.showContextMenu(photo.path, e.clientX, e.clientY)
-          }}
-        />
-        <button
-          className="lb-round lb-close"
-          title="关闭预览 (Esc)"
-          onClick={(e) => {
-            e.stopPropagation()
-            handleClose()
-          }}
+    <div
+      className={`lightbox${isFullscreen ? ' fullscreen' : ''}${controlsVisible ? ' controls-visible' : ''}`}
+      onClick={onBackdropClick}
+    >
+      <div className="lightbox-main">
+        <div
+          className={`lightbox-stage${isPanning ? ' pannable' : ''}${dragging ? ' dragging' : ''}`}
+          ref={stageRef}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerLeave={onStagePointerLeave}
+          onPointerUp={onPointerEnd}
+          onPointerCancel={onPointerEnd}
+          onDoubleClick={onDoubleClick}
         >
-          <Icon name="x" size={18} />
-        </button>
-        <button
-          className="lb-round lb-nav lb-prev"
-          title="上一张 (←)"
-          disabled={index <= 0}
-          onClick={(e) => {
-            e.stopPropagation()
-            prev()
-          }}
-        >
-          <Icon name="chevronLeft" size={20} />
-        </button>
-        <button
-          className="lb-round lb-nav lb-next"
-          title={noMoreNext ? '已是最后一张' : '下一张 (→)'}
-          disabled={noMoreNext}
-          onClick={(e) => {
-            e.stopPropagation()
-            next()
-          }}
-        >
-          <Icon name="chevronRight" size={20} />
-        </button>
-
-        {/* 底部工具栏 */}
-        <div className="lb-toolbar" onClick={(e) => e.stopPropagation()}>
+          <img
+            ref={imgRef}
+            className={`lightbox-img${fitMode === 'actual' ? ' actual-size' : ''}`}
+            src={window.api.photoUrl(photo.path)}
+            alt={photo.filename}
+            style={imgStyle}
+            onClick={(e) => e.stopPropagation()}
+            onLoad={onImgLoad}
+            draggable={false}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              void window.api.photos.showContextMenu(photo.path, e.clientX, e.clientY)
+            }}
+          />
           <button
-            className="lb-tool-btn"
+            className="lb-round lb-close"
+            title="关闭预览 (Esc)"
+            onPointerEnter={onControlPointerEnter}
+            onPointerLeave={onControlPointerLeave}
+            onClick={(e) => {
+              e.stopPropagation()
+              handleClose()
+            }}
+          >
+            <Icon name="x" size={18} />
+          </button>
+          <button
+            className="lb-round lb-nav lb-prev"
             title="上一张 (←)"
             disabled={index <= 0}
-            onClick={() => prev()}
+            onPointerEnter={onControlPointerEnter}
+            onPointerLeave={onControlPointerLeave}
+            onClick={(e) => {
+              e.stopPropagation()
+              if (index <= 1) {
+                hoveringControlRef.current = false
+                scheduleHideControls(1400)
+              }
+              prev()
+            }}
           >
-            <Icon name="chevronLeft" size={17} />
+            <Icon name="chevronLeft" size={20} />
           </button>
           <button
-            className="lb-tool-btn"
+            className="lb-round lb-nav lb-next"
             title={noMoreNext ? '已是最后一张' : '下一张 (→)'}
             disabled={noMoreNext}
-            onClick={() => next()}
+            onPointerEnter={onControlPointerEnter}
+            onPointerLeave={onControlPointerLeave}
+            onClick={(e) => {
+              e.stopPropagation()
+              if (index >= total - 2) {
+                hoveringControlRef.current = false
+                scheduleHideControls(1400)
+              }
+              next()
+            }}
           >
-            <Icon name="chevronRight" size={17} />
+            <Icon name="chevronRight" size={20} />
           </button>
-          <span className="lb-tool-sep" />
+
+          {/* 幻灯片进度条 */}
+          {slideshow && (
+            <div className="slideshow-progress">
+              <div
+                key={`${photo.id}-${slideshowInterval}`}
+                className="slideshow-progress-bar"
+                style={{ animationDuration: `${slideshowInterval}ms` }}
+              />
+            </div>
+          )}
+
+          {/* Toast 提示 */}
+          {toast && <div className="lb-toast">{toast}</div>}
+        </div>
+
+        {/* 底部薄工具栏：幻灯片、适应窗口、1:1 原始尺寸、全屏 */}
+        <div
+          className="lb-bottom-bar"
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
           <button
-            className="lb-tool-btn"
+            className={`lb-tool-btn${slideshow ? ' on' : ''}`}
             title={slideshow ? '停止幻灯片' : '开始幻灯片播放'}
             onClick={() => setSlideshow((s) => !s)}
           >
-            <Icon name={slideshow ? 'pause' : 'play'} size={16} filled />
+            <Icon name={slideshow ? 'pause' : 'play'} size={14} filled />
           </button>
           <span className="lb-tool-sep" />
           <button
@@ -758,7 +846,7 @@ function Lightbox({
               }
             }}
           >
-            <Icon name="fit" size={16} />
+            <Icon name="fit" size={14} />
           </button>
           <button
             className={`lb-tool-btn${fitMode === 'actual' ? ' on' : ''}`}
@@ -774,29 +862,15 @@ function Lightbox({
           </button>
           <span className="lb-tool-sep" />
           <button
-            className="lb-tool-btn"
+            className={`lb-tool-btn${isFullscreen ? ' on' : ''}`}
             title={
               isFullscreen ? '退出全屏' : doubleClickMode === 'fullscreen' ? '全屏 (双击)' : '全屏'
             }
             onClick={() => void toggleFullscreen()}
           >
-            <Icon name={isFullscreen ? 'fullscreenExit' : 'fullscreen'} size={16} />
+            <Icon name={isFullscreen ? 'fullscreenExit' : 'fullscreen'} size={14} />
           </button>
         </div>
-
-        {/* 幻灯片进度条 */}
-        {slideshow && (
-          <div className="slideshow-progress">
-            <div
-              key={`${photo.id}-${slideshowInterval}`}
-              className="slideshow-progress-bar"
-              style={{ animationDuration: `${slideshowInterval}ms` }}
-            />
-          </div>
-        )}
-
-        {/* Toast 提示 */}
-        {toast && <div className="lb-toast">{toast}</div>}
       </div>
 
       <LightboxSidePanel
@@ -810,6 +884,8 @@ function Lightbox({
         osmProxyVersion={osmProxyVersion}
         theme={theme}
         onToggleSide={toggleSide}
+        onControlPointerEnter={onControlPointerEnter}
+        onControlPointerLeave={onControlPointerLeave}
         onSetRating={onSetRating}
         onSetFavorite={onSetFavorite}
       />

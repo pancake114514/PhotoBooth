@@ -95,6 +95,7 @@ describe('buildOsmPacDataUrl & sanitizeSettings', () => {
       DEFAULT_SETTINGS
     )
     expect(out.theme).toBe('system')
+    expect(DEFAULT_SETTINGS.lightboxWheelMode).toBe('zoom')
     expect(out.lightboxWheelMode).toBe(DEFAULT_SETTINGS.lightboxWheelMode)
     expect(out.lightboxDoubleClick).toBe('actual')
     expect(out.slideshowInterval).toBe(DEFAULT_SETTINGS.slideshowInterval)

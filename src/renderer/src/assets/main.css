@@ -873,6 +873,14 @@
   z-index: 9999;
 }
 
+.lightbox-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .lightbox-stage {
   flex: 1;
   position: relative;
@@ -880,9 +888,10 @@
   align-items: center;
   justify-content: center;
   min-width: 0;
-  /* 底部留出工具条的位置：图片不被浮层压住 */
-  padding: 32px 32px 84px;
-  overflow: hidden; /* 放大后超出舞台的部分被裁剪，不遮挡右侧栏 */
+  min-height: 0;
+  /* 零内边距：让高分辨率照片尽量铺满视口，低分辨率照片维持原始像素尺寸不强行拉伸 */
+  padding: 0;
+  overflow: hidden; /* 放大后超出舞台的部分被裁剪，不遮挡右侧栏与底部栏 */
   user-select: none;
 }
 
@@ -897,8 +906,10 @@
 .lightbox-img {
   max-width: 100%;
   max-height: 100%;
+  width: auto;
+  height: auto;
   object-fit: contain;
-  border-radius: 2px;
+  border-radius: 0;
 }
 
 /* 原始尺寸模式 */
@@ -1074,20 +1085,69 @@
   background: var(--bg-surface);
 }
 
-/* 浮动圆形按钮：翻页、关闭（始终叠在纯黑舞台上方，保持浅色图标高对比度） */
+/* 浮动圆形按钮：液态玻璃半透明质感，仅在鼠标移动时柔和显现 */
 .lb-round {
   width: 40px;
   height: 40px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  z-index: 12;
+  border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 50%;
-  background: rgba(30, 30, 32, 0.66);
-  backdrop-filter: blur(20px) saturate(1.4);
-  color: rgba(255, 255, 255, 0.93);
-  transition: background 0.15s ease;
+  background:
+    linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(255, 255, 255, 0.06) 50%,
+      rgba(255, 255, 255, 0.12) 100%
+    ),
+    rgba(18, 18, 22, 0.26);
+  backdrop-filter: blur(22px) saturate(1.85) brightness(1.06);
+  -webkit-backdrop-filter: blur(22px) saturate(1.85) brightness(1.06);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.22),
+    0 6px 20px rgba(0, 0, 0, 0.28),
+    0 1px 3px rgba(0, 0, 0, 0.2);
+  color: rgba(255, 255, 255, 0.94);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.26s ease,
+    transform 0.18s ease,
+    background 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
-.lb-round:hover {
-  background: rgba(58, 58, 62, 0.85);
+.lb-round svg {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+.lightbox.controls-visible .lb-round,
+.lb-round:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.lb-round:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.38);
+  background:
+    linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 0.3) 0%,
+      rgba(255, 255, 255, 0.1) 50%,
+      rgba(255, 255, 255, 0.18) 100%
+    ),
+    rgba(24, 24, 30, 0.34);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.2),
+    0 8px 24px rgba(0, 0, 0, 0.34),
+    0 1px 4px rgba(0, 0, 0, 0.24);
+  transform: scale(1.05);
+}
+
+.lb-round:active:not(:disabled) {
+  transform: scale(0.96);
 }
 
 .lb-nav {
@@ -1096,8 +1156,16 @@
   transform: translateY(-50%);
 }
 
-.lb-nav:disabled {
-  opacity: 0.25;
+.lb-nav:hover:not(:disabled) {
+  transform: translateY(-50%) scale(1.05);
+}
+
+.lb-nav:active:not(:disabled) {
+  transform: translateY(-50%) scale(0.96);
+}
+
+.lightbox.controls-visible .lb-nav:disabled {
+  opacity: 0.24;
   cursor: default;
 }
 
@@ -1115,30 +1183,27 @@
   right: 16px;
 }
 
-/* 底部工具栏：玻璃胶囊 */
-.lb-toolbar {
-  position: absolute;
-  bottom: 18px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 10;
+/* 底部薄工具栏：独立贴底栏位，不遮挡照片区域 */
+.lb-bottom-bar {
+  height: 28px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 2px;
-  padding: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: var(--radius-pill);
-  background: rgba(30, 30, 32, 0.62);
-  backdrop-filter: blur(24px) saturate(1.5);
+  padding: 0 10px;
+  background: #0a0a0c;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  user-select: none;
 }
 
 .lb-tool-btn {
-  min-width: 36px;
-  height: 34px;
+  min-width: 30px;
+  height: 22px;
   padding: 0 8px;
-  border-radius: var(--radius-pill);
+  border-radius: 5px;
   color: rgba(255, 255, 255, 0.72);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   transition:
     background 0.12s ease,
@@ -1162,9 +1227,9 @@
 
 .lb-tool-sep {
   width: 1px;
-  height: 18px;
+  height: 12px;
   margin: 0 4px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.12);
 }
 
 /* 幻灯片进度条 */
@@ -1173,7 +1238,7 @@
   bottom: 0;
   left: 0;
   right: 0;
-  height: 3px;
+  height: 2px;
   background: rgba(255, 255, 255, 0.08);
   z-index: 10;
 }

@@ -15,6 +15,8 @@ interface Props {
   osmProxyVersion: number
   theme: 'light' | 'dark'
   onToggleSide: () => void
+  onControlPointerEnter: () => void
+  onControlPointerLeave: () => void
   onSetRating: (photo: Photo, rating: number) => void
   onSetFavorite: (photo: Photo, favorite: boolean) => void
 }
@@ -31,6 +33,8 @@ function LightboxSidePanel({
   osmProxyVersion,
   theme,
   onToggleSide,
+  onControlPointerEnter,
+  onControlPointerLeave,
   onSetRating,
   onSetFavorite
 }: Props): React.JSX.Element {
@@ -48,6 +52,8 @@ function LightboxSidePanel({
         className="lb-round side-toggle"
         title="展开信息栏 (Tab)"
         aria-label="展开信息栏"
+        onPointerEnter={onControlPointerEnter}
+        onPointerLeave={onControlPointerLeave}
         onClick={(e) => {
           // 阻止冒泡：否则会被大图根节点的"点击背景关闭"处理
           e.stopPropagation()

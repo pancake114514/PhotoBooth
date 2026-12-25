@@ -65,7 +65,7 @@ export interface ScanProgress {
 /** 界面外观主题：跟随系统 / 明亮 / 暗黑 */
 export type ThemeMode = 'system' | 'light' | 'dark'
 
-/** 大图滚轮行为：翻页（Ctrl+滚轮缩放） / 直接缩放（方向键翻页） */
+/** 大图滚轮行为：直接缩放（左右方向键翻页） / 翻页（Ctrl+滚轮缩放） */
 export type LightboxWheelMode = 'navigate' | 'zoom'
 
 /** 大图双击行为：切换全屏 / 切换 1:1 原始尺寸 */
@@ -119,7 +119,7 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
-  lightboxWheelMode: 'navigate',
+  lightboxWheelMode: 'zoom',
   lightboxDoubleClick: 'fullscreen',
   slideshowInterval: 3000,
   slideshowLoop: false,
