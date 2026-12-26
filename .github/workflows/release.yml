@@ -9,72 +9,57 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            build_cmd: npm run build:win
-            artifact_glob: dist/photobooth-*-setup.exe
-            artifact_name: win
-          - os: macos-15-intel
-            build_cmd: npm run build:mac -- --x64
-            artifact_glob: dist/photobooth-*-x64.dmg
-            artifact_name: mac-x64
-          - os: macos-latest
-            build_cmd: npm run build:mac -- --arm64
-            artifact_glob: dist/photobooth-*-arm64.dmg
-            artifact_name: mac-arm64
-          - os: ubuntu-latest
-            build_cmd: npm run build:linux
-            artifact_glob: dist/photobooth-*.AppImage
-            artifact_name: linux
-
-    runs-on: ${{ matrix.os }}
+  build-windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
         with:
-          node-version: 22
-          cache: npm
+          dotnet-version: '9.0.x'
 
-      - run: npm ci
+      - name: Resolve release version from tag
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $v = $tag.TrimStart('v')
+          if ($v -notmatch '^\d+\.\d+\.\d+') { $v = "2.0.0" }
+          echo "version=$v" >> $env:GITHUB_OUTPUT
 
-      - name: Setup Xcode
-        if: runner.os == 'macOS'
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: latest-stable
+      - name: Run unit tests
+        run: dotnet test native/PhotoBooth.sln -c Debug
 
-      - name: Build & Package
-        run: ${{ matrix.build_cmd }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Ensure Inno Setup (iscc)
+        shell: pwsh
+        run: |
+          $innoDir = "C:\Program Files (x86)\Inno Setup 6"
+          if (-not (Test-Path (Join-Path $innoDir "ISCC.exe"))) {
+            choco install innosetup -y --no-progress
+          }
+          if (Test-Path $innoDir) {
+            echo $innoDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
 
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: photobooth-${{ matrix.artifact_name }}-${{ github.run_id }}
-          path: ${{ matrix.artifact_glob }}
-          retention-days: 1
+      - name: Build portable zip and Windows installer
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File native\build-release.ps1 -Version "${{ steps.ver.outputs.version }}"
 
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+      - name: Verify release artifacts
+        shell: pwsh
+        run: |
+          Get-ChildItem native\dist | Format-Table Name, Length -AutoSize
+          if (-not (Get-ChildItem native\dist\*.zip)) { throw "Missing portable zip" }
+          if (-not (Get-ChildItem native\dist\*.exe)) { throw "Missing Windows setup exe" }
 
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - name: Create Release and Upload
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*
+          files: |
+            native/dist/*.zip
+            native/dist/*.exe
           generate_release_notes: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

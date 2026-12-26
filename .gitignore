@@ -16,6 +16,12 @@ native/dist/
 .idea/
 .DS_Store
 *.log*
+.eslintcache
+
+# 本地会话 / 工具缓存
+.reasonix/
+reasonix.toml
+design-preview/
 
 # Legacy Node artifacts (when switching branches)
 node_modules/

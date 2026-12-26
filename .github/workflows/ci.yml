@@ -2,31 +2,26 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, refactor]
   pull_request:
     branches: [main]
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  build-and-test:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
         with:
-          node-version: 22
-          cache: npm
+          dotnet-version: '9.0.x'
 
-      - run: npm ci
+      - name: Restore
+        run: dotnet restore native/PhotoBooth.sln
 
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint
-        run: npm run lint
+      - name: Build (Release)
+        run: dotnet build native/PhotoBooth.sln -c Release --no-restore -warnaserror
 
       - name: Test
-        run: npm test
-
-      - name: Build
-        run: npm run build
+        run: dotnet test native/PhotoBooth.sln -c Debug

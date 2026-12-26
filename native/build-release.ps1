@@ -29,9 +29,13 @@ Compress-Archive -Path (Join-Path $pubDir "*") -DestinationPath $zipPath -Compre
 Write-Host "Portable zip created: $zipPath"
 
 Write-Host "[3/3] Checking Inno Setup (iscc) for Windows installer..."
-$iscc = Get-Command iscc -ErrorAction SilentlyContinue
-if ($iscc) {
-    & $iscc.Source "/DMyAppVersion=$Version" (Join-Path $root "installer\PhotoBooth.iss")
+$isccPath = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+if (-not $isccPath) {
+    $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+    if (Test-Path $defaultIscc) { $isccPath = $defaultIscc }
+}
+if ($isccPath) {
+    & $isccPath "/DMyAppVersion=$Version" (Join-Path $root "installer\PhotoBooth.iss")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 } else {
     Write-Host "Inno Setup (iscc) not installed locally; skipped .exe setup generation (CI will build it)."
