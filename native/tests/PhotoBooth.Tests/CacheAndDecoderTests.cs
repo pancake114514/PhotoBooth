@@ -506,4 +506,49 @@ public sealed class CacheAndDecoderTests : IDisposable
         Assert.NotNull(full);
         Assert.Equal("2.jpg", full!.Filename);
     }
+
+    [Fact]
+    public void LightboxComputeNaturalSize_PreservesPortraitThumbAspectRatio_WhenDbDimsUnrotated()
+    {
+        // 旧版数据库记录了未旋正的 4032×3024，而占位缩略图已是旋正后的 288×384 竖图
+        var (natW, natH) = PhotoBooth.App.Controls.LightboxCanvasControl.ComputeNaturalSize(
+            activeWidth: 288,
+            activeHeight: 384,
+            isFullRes: false,
+            dbWidth: 4032,
+            dbHeight: 3024);
+
+        Assert.Equal(3024.0, natW, precision: 3);
+        Assert.Equal(4032.0, natH, precision: 3);
+        Assert.Equal(288.0 / 384.0, natW / natH, precision: 5);
+
+        // 全分辨率解码完成后直接返回真实解码宽高
+        var (fullW, fullH) = PhotoBooth.App.Controls.LightboxCanvasControl.ComputeNaturalSize(
+            activeWidth: 3024,
+            activeHeight: 4032,
+            isFullRes: true,
+            dbWidth: 4032,
+            dbHeight: 3024);
+        Assert.Equal(3024.0, fullW);
+        Assert.Equal(4032.0, fullH);
+    }
+
+    [Fact]
+    public void ReadOnly_RealOldPortraitJpg_DecodesWithOrientedPortraitDimensions()
+    {
+        const string realPath = @"D:\照片备份\手机内容\XR\2019_03_01_122814_02.JPG";
+        if (!File.Exists(realPath)) return;
+
+        var decoder = new WicImageDecoder();
+        var decoded = decoder.Decode(realPath, maxLongEdge: null);
+        Assert.NotNull(decoded);
+        using (decoded!.Bitmap)
+        {
+            // 该照片原始像素 4032×3024 + EXIF Orientation=6，解码后必须旋正为 3024×4032 竖图
+            Assert.Equal(3024, decoded.OriginalWidth);
+            Assert.Equal(4032, decoded.OriginalHeight);
+            Assert.Equal(3024, decoded.Bitmap.Width);
+            Assert.Equal(4032, decoded.Bitmap.Height);
+        }
+    }
 }

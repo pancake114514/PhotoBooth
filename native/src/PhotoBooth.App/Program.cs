@@ -16,6 +16,5 @@ internal static class Program
                 // 容纳全库 64px RGB565 图集页（2 万张 ≈ 160MB）+ 首屏 384px 高清纹理+Mipmap，确保狂拖与首屏零纹理颠簸
                 MaxGpuResourceSizeBytes = 512L * 1024 * 1024
             })
-            .WithInterFont()
             .LogToTrace();
 }

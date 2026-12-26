@@ -34,12 +34,10 @@ public sealed class PhotoMarkerStyleRenderer : ISkiaStyleRenderer
     private static readonly SKTypeface BadgeTypeface = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold);
 
     private readonly TwoTierThumbManager _thumbs;
-    private readonly Action? _onThumbReady;
 
-    public PhotoMarkerStyleRenderer(TwoTierThumbManager thumbs, Action? onThumbReady)
+    public PhotoMarkerStyleRenderer(TwoTierThumbManager thumbs)
     {
         _thumbs = thumbs;
-        _onThumbReady = onThumbReady;
     }
 
     public bool Draw(
@@ -162,7 +160,6 @@ public sealed class PhotoMarkerStyleRenderer : ISkiaStyleRenderer
             canvas.DrawText(text, px + (pillW - tw) / 2f, py + 13f, textPaint);
         }
 
-        _ = _onThumbReady;
         return true;
     }
 }

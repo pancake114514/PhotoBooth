@@ -427,30 +427,6 @@ public sealed class SqliteRepository : IDisposable
         }
     }
 
-    public string? FindPathByThumbPath(string thumbPath)
-    {
-        lock (_gate)
-        {
-            using var cmd = _conn.CreateCommand();
-            cmd.CommandText = "SELECT path FROM photos WHERE thumb_path = $tp LIMIT 1";
-            cmd.Parameters.AddWithValue("$tp", thumbPath);
-            return cmd.ExecuteScalar() as string;
-        }
-    }
-
-    public List<string> ListAllThumbPaths()
-    {
-        lock (_gate)
-        {
-            using var cmd = _conn.CreateCommand();
-            cmd.CommandText = "SELECT thumb_path FROM photos WHERE thumb_path IS NOT NULL";
-            using var r = cmd.ExecuteReader();
-            var list = new List<string>();
-            while (r.Read()) list.Add(r.GetString(0));
-            return list;
-        }
-    }
-
     // ---------- Scan Support ----------
 
     public void ScanBegin(long folderId)

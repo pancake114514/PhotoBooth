@@ -61,7 +61,7 @@ public sealed partial class NativeMapView : UserControl
         _services.Thumbs.ThumbnailReady += OnThumbReady;
 
         MapCtrl.Renderer.StyleRenderers[typeof(PhotoMarkerStyle)] =
-            new PhotoMarkerStyleRenderer(_services.Thumbs, QueueRefresh);
+            new PhotoMarkerStyleRenderer(_services.Thumbs);
 
         var map = MapCtrl.Map;
         map.Widgets.Clear();

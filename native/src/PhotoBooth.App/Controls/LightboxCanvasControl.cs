@@ -47,11 +47,9 @@ public sealed class LightboxCanvasControl : Control
     public string WheelMode { get; set; } = "zoom";
     public string DoubleClickMode { get; set; } = "fullscreen";
 
-    public double Scale => EffectiveScale;
-    public bool IsFitMode => _isFitMode;
-
     /// <summary>(相对原图 1:1 缩放倍率, 是否处于适应窗口态, 是否处于 1:1 原始像素态)</summary>
     public event Action<double, bool, bool>? ViewStateChanged;
+    public event Action<PhotoItem, int, int>? FullResDimensionsReady;
     public event Action? NavigatePrevRequested;
     public event Action? NavigateNextRequested;
     public event Action? CloseRequested;
@@ -121,6 +119,7 @@ public sealed class LightboxCanvasControl : Control
             ClampOffset();
             UpdateCursor();
             NotifyViewState();
+            FullResDimensionsReady?.Invoke(photo, cachedFull.Width, cachedFull.Height);
             InvalidateVisual();
             PrefetchNeighbors(prefetchNeighbors);
             return;
@@ -172,6 +171,7 @@ public sealed class LightboxCanvasControl : Control
                 ClampOffset();
                 UpdateCursor();
                 NotifyViewState();
+                if (_photo is not null) FullResDimensionsReady?.Invoke(_photo, shared.Width, shared.Height);
                 InvalidateVisual();
                 PrefetchNeighbors(prefetchNeighbors);
             });
@@ -259,14 +259,36 @@ public sealed class LightboxCanvasControl : Control
         InvalidateVisual();
     }
 
-    private (double NatW, double NatH) GetNaturalSize()
+    private (double NatW, double NatH) GetNaturalSize() =>
+        _activeImage is null
+            ? (0, 0)
+            : ComputeNaturalSize(_activeImage.Width, _activeImage.Height, _isFullRes, _photo?.Width, _photo?.Height);
+
+    /// <summary>
+    /// 计算逻辑原始像素尺寸：
+    /// 旧版数据库对带 EXIF 旋转的老照片（如 iPhone XR/12mini 竖拍 JPG）记录了未旋正的 4032×3024，
+    /// 而已旋正的占位缩略图是 288×384。占位期必须严格保持 _activeImage 的真实纵横比，仅按原图长边等比估算，
+    /// 彻底避免打开老照片时出现横向拉伸变宽。
+    /// </summary>
+    internal static (double NatW, double NatH) ComputeNaturalSize(
+        int activeWidth,
+        int activeHeight,
+        bool isFullRes,
+        int? dbWidth,
+        int? dbHeight)
     {
-        if (_activeImage is null) return (0, 0);
-        if (!_isFullRes && _photo?.Width is > 0 && _photo?.Height is > 0)
+        if (activeWidth <= 0 || activeHeight <= 0) return (0, 0);
+        if (!isFullRes && dbWidth is > 0 && dbHeight is > 0)
         {
-            return (_photo.Width.Value, _photo.Height.Value);
+            var origLong = Math.Max(dbWidth.Value, dbHeight.Value);
+            var activeLong = Math.Max(activeWidth, activeHeight);
+            if (origLong > activeLong)
+            {
+                var factor = (double)origLong / activeLong;
+                return (activeWidth * factor, activeHeight * factor);
+            }
         }
-        return (_activeImage.Width, _activeImage.Height);
+        return (activeWidth, activeHeight);
     }
 
     private double GetFitScale()

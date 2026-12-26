@@ -133,8 +133,6 @@ public sealed class ThumbAtlasStore : IDisposable
 
     public bool ContainsKey(string key) => _index.ContainsKey(key);
 
-    public bool TryGetSlot(string key, out AtlasSlot slot) => _index.TryGetValue(key, out slot);
-
     /// <summary>同步零锁读取图集页与 UV 裁切框；未在内存中返回 (null, default, pageId) 供按需解码</summary>
     public (SharedSkImage? PageImage, SKRect SourceRect, int MissingPageId) TryGetTile(string key)
     {

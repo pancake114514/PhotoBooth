@@ -74,6 +74,14 @@ public sealed partial class LightboxOverlay : UserControl
         }
 
         Canvas.ViewStateChanged += OnCanvasViewStateChanged;
+        Canvas.FullResDimensionsReady += (photo, w, h) =>
+        {
+            var cur = _getPhoto?.Invoke(_index);
+            if (cur is not null && cur.Id == photo.Id && w > 0 && h > 0)
+            {
+                ValDims.Text = $"{w} × {h} px";
+            }
+        };
         Canvas.NavigatePrevRequested += NavigatePrev;
         Canvas.NavigateNextRequested += NavigateNext;
         Canvas.CloseRequested += RequestCloseOrExitFullscreen;

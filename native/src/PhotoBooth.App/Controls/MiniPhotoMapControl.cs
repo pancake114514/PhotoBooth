@@ -54,7 +54,7 @@ public sealed class MiniPhotoMapControl : UserControl
         _services = services;
         _services.Thumbs.ThumbnailReady += OnThumbReady;
         _mapCtrl.Renderer.StyleRenderers[typeof(PhotoMarkerStyle)] =
-            new PhotoMarkerStyleRenderer(_services.Thumbs, QueueRefresh);
+            new PhotoMarkerStyleRenderer(_services.Thumbs);
     }
 
     public void Detach()

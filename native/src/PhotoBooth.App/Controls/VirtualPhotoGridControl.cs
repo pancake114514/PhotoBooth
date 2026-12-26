@@ -53,7 +53,6 @@ public sealed class VirtualPhotoGridControl : Control
     private volatile bool _thumbnailReadyDuringAnim;
     private int _hdHealQueued;
     private bool _scrubFramePending;
-    private (int Start, int End)? _pendingEnsureRange;
     private readonly List<string> _scrubKeyBuffer = new(256);
     private CancellationTokenSource _viewportCts = new();
 
@@ -68,13 +67,12 @@ public sealed class VirtualPhotoGridControl : Control
     private double _flipScrollAtStart;
     private Dictionary<long, GridRect> _flipFromRects = EmptyFlipRects;
 
-    // 统一 VSync 动画循环、宽度拖拽防抖、快拖分页防抖与高清升级定时器
+    // 统一 VSync 动画循环、宽度拖拽防抖与高清升级定时器
     private volatile bool _animLoopRunning;
     private long _lastAnimTicks;
     private (int Start, int End, int Count, int Cell) _lastPrefetchWindow = (-1, -1, -1, -1);
     private readonly DispatcherTimer _resizeSettleTimer;
     private readonly DispatcherTimer _scrubSettleTimer;
-    private readonly DispatcherTimer _scrubPageDebounceTimer;
     private readonly DispatcherTimer _thumbRedrawTimer;
 
     public event Action<int>? PhotoActivated;
@@ -97,8 +95,6 @@ public sealed class VirtualPhotoGridControl : Control
         }
     }
 
-    public double ScrollTop => _scrollTop;
-
     private double ActiveLayoutWidth => _widthInitialized && _layoutWidth > 0 ? _layoutWidth : Bounds.Width;
 
     public VirtualPhotoGridControl()
@@ -114,19 +110,6 @@ public sealed class VirtualPhotoGridControl : Control
             _resizeSettleTimer.Stop();
             SettleLayoutWidth();
         };
-        _scrubPageDebounceTimer = new DispatcherTimer
-        {
-            Interval = TimeSpan.FromMilliseconds(35)
-        };
-        _scrubPageDebounceTimer.Tick += (_, _) =>
-        {
-            _scrubPageDebounceTimer.Stop();
-            if (_pendingEnsureRange is { } pending)
-            {
-                _pendingEnsureRange = null;
-                _ensureRange?.Invoke(pending.Start, pending.End);
-            }
-        };
         _scrubSettleTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(150)
@@ -134,8 +117,6 @@ public sealed class VirtualPhotoGridControl : Control
         _scrubSettleTimer.Tick += (_, _) =>
         {
             _scrubSettleTimer.Stop();
-            _scrubPageDebounceTimer.Stop();
-            _pendingEnsureRange = null;
             _thumbs?.SetScrubMode(false);
             _lastPrefetchWindow = (-1, -1, -1, -1);
             RequestViewportDataAndRedraw(revealScrollbar: false);
@@ -170,9 +151,7 @@ public sealed class VirtualPhotoGridControl : Control
     {
         _resizeSettleTimer.Stop();
         _scrubSettleTimer.Stop();
-        _scrubPageDebounceTimer.Stop();
         _thumbRedrawTimer.Stop();
-        _pendingEnsureRange = null;
         _scrubFramePending = false;
         CancelFlip();
         _animLoopRunning = false;
@@ -277,8 +256,6 @@ public sealed class VirtualPhotoGridControl : Control
     public void NotifyScrollbarDragEnded()
     {
         _scrubSettleTimer.Stop();
-        _scrubPageDebounceTimer.Stop();
-        _pendingEnsureRange = null;
         _lastFastScrollTick = 0;
         _thumbs?.SetScrubMode(false);
         _thumbs?.AdvanceViewportGeneration();
@@ -629,20 +606,11 @@ public sealed class VirtualPhotoGridControl : Control
                 // 有轻量常驻索引时，快拖期间完全不需要触发 SQLite OFFSET 分页查询（悬停或松手后才拉取完整元数据页）
                 if (!isScrubbing)
                 {
-                    _scrubPageDebounceTimer.Stop();
-                    _pendingEnsureRange = null;
                     const int lookahead = 120;
                     const int lookbehind = 48;
                     var reqStart = Math.Max(0, reqRange.StartIndex - (_scrollDir < 0 ? lookahead : lookbehind));
                     var reqEnd = Math.Min(_totalCount, reqRange.EndIndex + (_scrollDir > 0 ? lookahead : lookbehind));
                     _ensureRange?.Invoke(reqStart, reqEnd);
-                }
-                else if (_getIndex is null)
-                {
-                    // 无轻量索引时的兼容回退：快拖做 35ms 分页防抖
-                    _pendingEnsureRange = (reqVisRange.StartIndex, reqVisRange.EndIndex);
-                    _scrubPageDebounceTimer.Stop();
-                    _scrubPageDebounceTimer.Start();
                 }
 
                 if (_thumbs is not null && (_getIndex is not null || _getPhoto is not null))

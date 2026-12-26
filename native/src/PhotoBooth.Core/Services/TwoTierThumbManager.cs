@@ -80,11 +80,6 @@ public sealed class SkImageLruCache : IDisposable
         _maxBytes = Math.Max(4 * 1024 * 1024, maxBytes);
     }
 
-    public long MaxBytes
-    {
-        get { lock (_gate) return _maxBytes; }
-    }
-
     /// <summary>按需抬高缓存下限，确保超大高分屏视口内全部可见缩略图永远不会被自身淘汰</summary>
     public void EnsureMinMaxBytes(long minBytes)
     {
@@ -263,7 +258,6 @@ public sealed class TwoTierThumbManager : IDisposable
     public string ThumbsDir { get; private set; } = "";
     public string PreviewsDir { get; private set; } = "";
     public string DefaultCacheDir { get; private set; } = "";
-    public bool IsMigrating => _migrating;
     public int MaxConcurrency => _maxConcurrency;
 
     /// <summary>某张缩略图刚异步加载/生成进入内存 LRU，通知 UI 局部重绘</summary>

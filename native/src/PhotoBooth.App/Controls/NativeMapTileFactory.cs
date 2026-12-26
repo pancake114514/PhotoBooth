@@ -14,9 +14,7 @@ namespace PhotoBooth.App.Controls;
 public sealed record BasemapInfo(
     string Id,
     string Name,
-    bool Gcj02,
-    bool DarkTileFilter,
-    string Attribution);
+    bool Gcj02);
 
 /// <summary>
 /// 纯原生 Mapsui 瓦片源工厂（零浏览器内核）：
@@ -27,10 +25,10 @@ public static class NativeMapTileFactory
 {
     public static readonly IReadOnlyList<BasemapInfo> Basemaps =
     [
-        new("amap", "高德", Gcj02: true, DarkTileFilter: true, "© 高德地图"),
-        new("amap-sat", "卫星", Gcj02: true, DarkTileFilter: false, "© 高德地图"),
-        new("osm", "OSM", Gcj02: false, DarkTileFilter: true, "© OpenStreetMap"),
-        new("arcgis", "ARCGIS", Gcj02: false, DarkTileFilter: false, "© Esri")
+        new("amap", "高德", Gcj02: true),
+        new("amap-sat", "卫星", Gcj02: true),
+        new("osm", "OSM", Gcj02: false),
+        new("arcgis", "ARCGIS", Gcj02: false)
     ];
 
     // 复用直连 HttpClient（强制 TLS 1.2 以兼容高德瓦片服务器）
@@ -77,9 +75,6 @@ public static class NativeMapTileFactory
         (x, y) = SphericalMercator.FromLonLat(lng, lat);
         return double.IsFinite(x) && double.IsFinite(y);
     }
-
-    public static (double X, double Y) PhotoToMercator(PhotoItem p, bool gcj02) =>
-        TryPhotoToMercator(p, gcj02, out var x, out var y) ? (x, y) : (0, 0);
 
     public static List<ILayer> CreateBasemapLayers(string basemapId, bool isDark, string osmProxyMode, string osmProxyUrl)
     {

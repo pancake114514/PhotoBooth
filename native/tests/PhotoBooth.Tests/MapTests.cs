@@ -313,7 +313,7 @@ public sealed class MapTests
 
         var renderer = new MapRenderer();
         using var thumbs = new TwoTierThumbManager(new WicImageDecoder());
-        renderer.StyleRenderers[typeof(PhotoMarkerStyle)] = new PhotoMarkerStyleRenderer(thumbs, null);
+        renderer.StyleRenderers[typeof(PhotoMarkerStyle)] = new PhotoMarkerStyleRenderer(thumbs);
 
         var viewport = new Viewport(pt.x, pt.y, 10.0, 0, 800, 600);
         var centerHit = renderer.GetMapInfo(400, 300, viewport, [layer], 0);

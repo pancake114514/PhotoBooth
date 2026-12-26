@@ -8,11 +8,9 @@
       <Color x:Key="BgSurface2Color">#262628</Color>
       <Color x:Key="BgActiveColor">#2a2a2d</Color>
       <Color x:Key="BgElevatedColor">#2c2c2f</Color>
-      <Color x:Key="BgInputColor">#0c0c0d</Color>
 
       <Color x:Key="BorderColor">#12FFFFFF</Color>
       <Color x:Key="BorderStrongColor">#1FFFFFFF</Color>
-      <Color x:Key="GridSeamColor">#1D1D1E</Color>
 
       <Color x:Key="Text1Color">#EDFFFFFF</Color>
       <Color x:Key="Text2Color">#9EFFFFFF</Color>
@@ -48,11 +46,9 @@
       <Color x:Key="BgSurface2Color">#d6d6dc</Color>
       <Color x:Key="BgActiveColor">#dcdce2</Color>
       <Color x:Key="BgElevatedColor">#ffffff</Color>
-      <Color x:Key="BgInputColor">#ffffff</Color>
 
       <Color x:Key="BorderColor">#14000000</Color>
       <Color x:Key="BorderStrongColor">#24000000</Color>
-      <Color x:Key="GridSeamColor">#E1E1E3</Color>
 
       <Color x:Key="Text1Color">#E0000000</Color>
       <Color x:Key="Text2Color">#9E000000</Color>
@@ -88,7 +84,6 @@
   <SolidColorBrush x:Key="BgSurface2Brush" Color="{DynamicResource BgSurface2Color}" />
   <SolidColorBrush x:Key="BgActiveBrush" Color="{DynamicResource BgActiveColor}" />
   <SolidColorBrush x:Key="BgElevatedBrush" Color="{DynamicResource BgElevatedColor}" />
-  <SolidColorBrush x:Key="BgInputBrush" Color="{DynamicResource BgInputColor}" />
   <SolidColorBrush x:Key="BorderBrush" Color="{DynamicResource BorderColor}" />
   <SolidColorBrush x:Key="BorderStrongBrush" Color="{DynamicResource BorderStrongColor}" />
   <SolidColorBrush x:Key="Text1Brush" Color="{DynamicResource Text1Color}" />
