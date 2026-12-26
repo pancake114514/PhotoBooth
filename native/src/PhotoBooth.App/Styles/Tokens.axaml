@@ -31,6 +31,14 @@
       <Color x:Key="GlassHoverColor">#1FFFFFFF</Color>
       <Color x:Key="GlassActiveColor">#33FFFFFF</Color>
       <Color x:Key="GlassActiveTextColor">#FFFFFF</Color>
+
+      <Color x:Key="LbStageBgColor">#000000</Color>
+      <Color x:Key="LbBarBgColor">#0A0A0C</Color>
+      <Color x:Key="LbBarBorderColor">#14FFFFFF</Color>
+      <Color x:Key="LbBarDividerColor">#1FFFFFFF</Color>
+      <Color x:Key="LbToolFgColor">#B8FFFFFF</Color>
+      <Color x:Key="LbToolHoverBgColor">#1CFFFFFF</Color>
+      <Color x:Key="LbToolHoverFgColor">#FFFFFFFF</Color>
     </ResourceDictionary>
 
     <ResourceDictionary x:Key="Light">
@@ -63,6 +71,14 @@
       <Color x:Key="GlassHoverColor">#12000000</Color>
       <Color x:Key="GlassActiveColor">#22000000</Color>
       <Color x:Key="GlassActiveTextColor">#EB000000</Color>
+
+      <Color x:Key="LbStageBgColor">#2C2C2E</Color>
+      <Color x:Key="LbBarBgColor">#ECECEF</Color>
+      <Color x:Key="LbBarBorderColor">#1A000000</Color>
+      <Color x:Key="LbBarDividerColor">#22000000</Color>
+      <Color x:Key="LbToolFgColor">#B8000000</Color>
+      <Color x:Key="LbToolHoverBgColor">#14000000</Color>
+      <Color x:Key="LbToolHoverFgColor">#EB000000</Color>
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 
@@ -89,4 +105,11 @@
   <SolidColorBrush x:Key="GlassHoverBrush" Color="{DynamicResource GlassHoverColor}" />
   <SolidColorBrush x:Key="GlassActiveBrush" Color="{DynamicResource GlassActiveColor}" />
   <SolidColorBrush x:Key="GlassActiveTextBrush" Color="{DynamicResource GlassActiveTextColor}" />
+  <SolidColorBrush x:Key="LbStageBgBrush" Color="{DynamicResource LbStageBgColor}" />
+  <SolidColorBrush x:Key="LbBarBgBrush" Color="{DynamicResource LbBarBgColor}" />
+  <SolidColorBrush x:Key="LbBarBorderBrush" Color="{DynamicResource LbBarBorderColor}" />
+  <SolidColorBrush x:Key="LbBarDividerBrush" Color="{DynamicResource LbBarDividerColor}" />
+  <SolidColorBrush x:Key="LbToolFgBrush" Color="{DynamicResource LbToolFgColor}" />
+  <SolidColorBrush x:Key="LbToolHoverBgBrush" Color="{DynamicResource LbToolHoverBgColor}" />
+  <SolidColorBrush x:Key="LbToolHoverFgBrush" Color="{DynamicResource LbToolHoverFgColor}" />
 </ResourceDictionary>

@@ -241,7 +241,7 @@
     <Setter Property="CornerRadius" Value="5" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Foreground" Value="#B8FFFFFF" />
+    <Setter Property="Foreground" Value="{DynamicResource LbToolFgBrush}" />
     <Setter Property="FontSize" Value="11.5" />
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -249,8 +249,8 @@
     <Setter Property="Cursor" Value="Hand" />
   </Style>
   <Style Selector="Button.lb-tool-btn:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="#1CFFFFFF" />
-    <Setter Property="Foreground" Value="#FFFFFFFF" />
+    <Setter Property="Background" Value="{DynamicResource LbToolHoverBgBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource LbToolHoverFgBrush}" />
   </Style>
   <Style Selector="Button.lb-tool-btn.on">
     <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />

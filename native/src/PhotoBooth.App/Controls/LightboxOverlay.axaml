@@ -3,7 +3,7 @@
              xmlns:controls="clr-namespace:PhotoBooth.App.Controls"
              x:Class="PhotoBooth.App.Controls.LightboxOverlay"
              Focusable="True"
-             Background="#000000">
+             Background="{DynamicResource LbStageBgBrush}">
   <Grid ColumnDefinitions="*,Auto">
     <!-- 左侧主舞台 + 28px 底部薄工具栏 -->
     <Grid Grid.Column="0" RowDefinitions="*,Auto">
@@ -117,19 +117,19 @@
                      Background="#14FFFFFF" />
       </Grid>
 
-      <!-- 底部 28px 薄工具栏（不遮挡照片区域） -->
+      <!-- 底部 28px 薄工具栏（不遮挡照片区域；暗黑模式保持深黑，明亮模式跟随亮色） -->
       <Border x:Name="BottomBar"
               Grid.Row="1"
               Height="28"
-              Background="#0A0A0C"
-              BorderBrush="#14FFFFFF"
+              Background="{DynamicResource LbBarBgBrush}"
+              BorderBrush="{DynamicResource LbBarBorderBrush}"
               BorderThickness="0,1,0,0">
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="2">
           <Button x:Name="SlideshowBtn" Classes="lb-tool-btn" ToolTip.Tip="幻灯片播放" Click="OnToggleSlideshowClick" Content="▶" />
-          <Border Width="1" Height="12" Margin="4,0" Background="#1FFFFFFF" />
+          <Border Width="1" Height="12" Margin="4,0" Background="{DynamicResource LbBarDividerBrush}" />
           <Button x:Name="FitBtn" Classes="lb-tool-btn on" ToolTip.Tip="适应窗口 (1)" Click="OnFitClick" Content="适应" />
           <Button x:Name="ActualBtn" Classes="lb-tool-btn" ToolTip.Tip="原始尺寸 (2)" Click="OnActualClick" Content="1:1" />
-          <Border Width="1" Height="12" Margin="4,0" Background="#1FFFFFFF" />
+          <Border Width="1" Height="12" Margin="4,0" Background="{DynamicResource LbBarDividerBrush}" />
           <Button x:Name="FullscreenBtn" Classes="lb-tool-btn" ToolTip.Tip="全屏" Click="OnFullscreenClick" Content="⛶" />
         </StackPanel>
       </Border>

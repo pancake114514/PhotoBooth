@@ -33,7 +33,6 @@ public sealed class LightboxCanvasControl : Control
     // 统一采用相对原图 1:1 像素尺寸的绝对缩放倍率（如 0.26 = 26%，1.0 = 100% 原始尺寸，8.0 = 800%）
     private double _scale = 1.0;
     private bool _isFitMode = true;
-    private bool _preferActualOnNext;
     private double _offsetX;
     private double _offsetY;
     private bool _dragging;
@@ -73,6 +72,7 @@ public sealed class LightboxCanvasControl : Control
             _backdropClickTimer.Stop();
             if (!IsFullscreen) CloseRequested?.Invoke();
         };
+        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
     }
 
     public void Attach(AppServices services)
@@ -92,7 +92,8 @@ public sealed class LightboxCanvasControl : Control
     public void SetPhoto(PhotoItem? photo, IReadOnlyList<PhotoItem?>? prefetchNeighbors = null)
     {
         _photo = photo;
-        _isFitMode = !_preferActualOnNext;
+        // 每次打开或左右切换图片均默认重置为适应屏幕比例
+        _isFitMode = true;
         _scale = 1.0;
         _offsetX = 0;
         _offsetY = 0;
@@ -200,7 +201,6 @@ public sealed class LightboxCanvasControl : Control
 
     public void SetFitMode(bool actualSize, bool showToast = true)
     {
-        _preferActualOnNext = actualSize;
         if (actualSize)
         {
             _isFitMode = false;
@@ -480,24 +480,28 @@ public sealed class LightboxCanvasControl : Control
         base.Render(context);
         if (Bounds.Width <= 0 || Bounds.Height <= 0) return;
         var rect = GetImageRect();
+        var isDark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
         context.Custom(new LightboxDrawOp(
             new Rect(0, 0, Bounds.Width, Bounds.Height),
             rect,
-            _activeImage));
+            _activeImage,
+            isDark ? SKColors.Black : new SKColor(0x2C, 0x2C, 0x2E)));
     }
 
     private sealed class LightboxDrawOp : ICustomDrawOperation
     {
         private readonly Rect _imgRect;
         private readonly SharedSkImage? _image;
+        private readonly SKColor _bgColor;
 
         public Rect Bounds { get; }
 
-        public LightboxDrawOp(Rect bounds, Rect imgRect, SharedSkImage? image)
+        public LightboxDrawOp(Rect bounds, Rect imgRect, SharedSkImage? image, SKColor bgColor)
         {
             Bounds = bounds;
             _imgRect = imgRect;
             _image = image;
+            _bgColor = bgColor;
         }
 
         public void Dispose() { }
@@ -513,7 +517,7 @@ public sealed class LightboxCanvasControl : Control
 
             canvas.Save();
             canvas.ClipRect(new SKRect(0, 0, (float)Bounds.Width, (float)Bounds.Height));
-            canvas.Clear(SKColors.Black);
+            canvas.Clear(_bgColor);
 
             if (_image is not null && _imgRect.Width > 0 && _imgRect.Height > 0)
             {
