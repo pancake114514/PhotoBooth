@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Version>2.0.0-alpha.1</Version>
+    <Authors>pancake114514</Authors>
+    <Product>PhotoBooth</Product>
+  </PropertyGroup>
+</Project>

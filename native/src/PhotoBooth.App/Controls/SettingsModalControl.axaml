@@ -1,0 +1,253 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="PhotoBooth.App.Controls.SettingsModalControl"
+             Focusable="True">
+  <Border Background="#96000000" PointerPressed="OnBackdropPressed">
+    <Border Width="590"
+            MaxHeight="720"
+            Margin="16,24"
+            CornerRadius="16"
+            ClipToBounds="True"
+            Background="{DynamicResource BgSidebarBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
+            BorderThickness="1"
+            PointerPressed="OnModalSurfacePressed">
+      <Grid RowDefinitions="Auto,*">
+        <!-- 顶部标题栏 -->
+        <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="20,14,14,14">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="设置" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Button x:Name="CloseBtn" Classes="icon-btn" Grid.Column="1" ToolTip.Tip="关闭 (Esc)" Click="OnCloseClick">
+              <TextBlock Text="✕" FontSize="14" />
+            </Button>
+          </Grid>
+        </Border>
+
+        <!-- 滚动主体 -->
+        <ScrollViewer Grid.Row="1" Padding="20,16,20,20">
+          <StackPanel Spacing="20">
+            <!-- 外观 -->
+            <StackPanel Spacing="12">
+              <TextBlock Text="外观" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Text3Brush}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="界面主题" />
+                  <TextBlock Text="同步切换窗口标题栏、界面与原生地图底图样式（卫星图保持原色）" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="seg" VerticalAlignment="Center">
+                  <StackPanel x:Name="ThemeSegPanel" Orientation="Horizontal" />
+                </Border>
+              </Grid>
+            </StackPanel>
+
+            <!-- 浏览与看图 -->
+            <StackPanel Spacing="12">
+              <TextBlock Text="浏览与看图" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Text3Brush}" />
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="大图滚轮行为" />
+                  <TextBlock x:Name="WheelDescText" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="seg" VerticalAlignment="Center">
+                  <StackPanel x:Name="WheelSegPanel" Orientation="Horizontal" />
+                </Border>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="大图双击行为" />
+                  <TextBlock x:Name="DoubleClickDescText" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="seg" VerticalAlignment="Center">
+                  <StackPanel x:Name="DoubleClickSegPanel" Orientation="Horizontal" />
+                </Border>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="幻灯片播放间隔" />
+                  <TextBlock Text="每张照片的自动停留时长" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="seg" VerticalAlignment="Center">
+                  <StackPanel x:Name="IntervalSegPanel" Orientation="Horizontal" />
+                </Border>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="幻灯片循环播放" />
+                  <TextBlock Text="播到最后一张后回到第一张继续播放" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                </StackPanel>
+                <ToggleSwitch x:Name="LoopSwitch" Grid.Column="1" OnContent="" OffContent="" VerticalAlignment="Center" IsCheckedChanged="OnLoopChanged" />
+              </Grid>
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="大图信息栏默认状态" />
+                  <TextBlock Text="打开大图预览时右侧 EXIF 信息面板的显示方式" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="seg" VerticalAlignment="Center">
+                  <StackPanel x:Name="SidePanelSegPanel" Orientation="Horizontal" />
+                </Border>
+              </Grid>
+            </StackPanel>
+
+            <!-- 相册与扫描 -->
+            <StackPanel Spacing="12">
+              <TextBlock Text="相册与扫描" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Text3Brush}" />
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="启动时自动增量扫描" />
+                  <TextBlock Text="仅处理新增或变动的文件，未变化照片自动跳过" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="seg" VerticalAlignment="Center">
+                  <StackPanel x:Name="AutoScanSegPanel" Orientation="Horizontal" />
+                </Border>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="照片存储介质" />
+                  <TextBlock x:Name="DiskIoDescText" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="seg" VerticalAlignment="Center">
+                  <StackPanel x:Name="DiskIoSegPanel" Orientation="Horizontal" />
+                </Border>
+              </Grid>
+            </StackPanel>
+
+            <!-- 地图 -->
+            <StackPanel Spacing="12">
+              <TextBlock Text="地图" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Text3Brush}" />
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="默认底图" />
+                  <TextBlock Text="打开地图视图时优先使用的瓦片源" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="seg" VerticalAlignment="Center">
+                  <StackPanel x:Name="BasemapSegPanel" Orientation="Horizontal" />
+                </Border>
+              </Grid>
+
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                  <TextBlock Text="OSM 代理" />
+                  <TextBlock Text="仅对 OpenStreetMap 瓦片生效，高德 / ArcGIS 不受影响" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                </StackPanel>
+                <Border Grid.Column="1" Classes="seg" VerticalAlignment="Center">
+                  <StackPanel x:Name="ProxyModeSegPanel" Orientation="Horizontal" />
+                </Border>
+              </Grid>
+
+              <Border x:Name="ProxyBox"
+                      IsVisible="False"
+                      Padding="12,10"
+                      CornerRadius="12"
+                      Background="{DynamicResource BgSurfaceBrush}"
+                      BorderBrush="{DynamicResource BorderBrush}"
+                      BorderThickness="1">
+                <StackPanel Spacing="6">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBox x:Name="ProxyInput"
+                             Grid.Column="0"
+                             Watermark="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+                             FontFamily="Cascadia Code, Consolas, monospace"
+                             FontSize="12"
+                             CornerRadius="15" />
+                    <Button x:Name="ApplyProxyBtn" Grid.Column="1" Margin="8,0,0,0" Classes="pill" Content="应用" Click="OnApplyProxyClick" />
+                  </Grid>
+                  <TextBlock x:Name="ProxyHintText" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" TextWrapping="Wrap" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- 存储与数据 -->
+            <StackPanel Spacing="12">
+              <TextBlock Text="存储与数据" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Text3Brush}" />
+
+              <Border Padding="14,12"
+                      CornerRadius="12"
+                      Background="{DynamicResource BgSurfaceBrush}"
+                      BorderBrush="{DynamicResource BorderBrush}"
+                      BorderThickness="1">
+                <StackPanel Spacing="10">
+                  <!-- 缓存路径与迁移 -->
+                  <StackPanel Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <TextBlock Text="缓存路径" VerticalAlignment="Center" />
+                      <Border Padding="7,1" CornerRadius="9" Background="{DynamicResource BgSurface2Brush}">
+                        <TextBlock x:Name="CacheDirTagText" Text="默认" FontSize="10.5" Foreground="{DynamicResource Text2Brush}" />
+                      </Border>
+                    </StackPanel>
+                    <TextBlock x:Name="CacheDirPathText"
+                               FontFamily="Cascadia Code, Consolas, monospace"
+                               FontSize="11"
+                               Foreground="{DynamicResource Text3Brush}"
+                               TextWrapping="Wrap" />
+                    <WrapPanel Orientation="Horizontal">
+                      <Button x:Name="ChooseCacheBtn" Classes="pill pill-sm" Margin="0,0,8,4" Content="迁移并更改路径" Click="OnChooseAndMigrateCacheClick" />
+                      <Button x:Name="SwitchOnlyCacheBtn" Classes="pill pill-sm" Margin="0,0,8,4" Content="仅切换路径" Click="OnSwitchOnlyCacheClick" />
+                      <Button x:Name="ResetCacheBtn" Classes="pill pill-sm" Margin="0,0,8,4" IsVisible="False" Content="恢复默认" Click="OnResetCacheClick" />
+                      <Button x:Name="OpenCacheBtn" Classes="pill pill-sm" Margin="0,0,8,4" Content="打开目录" Click="OnOpenCacheDirClick" />
+                    </WrapPanel>
+
+                    <!-- 迁移实时进度 -->
+                    <StackPanel x:Name="MigrationBox" IsVisible="False" Spacing="6">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock x:Name="MigrationText" FontSize="11.5" Foreground="{DynamicResource Text2Brush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button x:Name="CancelMigrationBtn" Grid.Column="1" Margin="10,0,0,0" Classes="pill pill-sm" Content="取消迁移" Click="OnCancelMigrationClick" />
+                      </Grid>
+                      <ProgressBar x:Name="MigrationBar" Height="4" Minimum="0" Maximum="100" Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource BgSurface2Brush}" />
+                    </StackPanel>
+                  </StackPanel>
+
+                  <Border Height="1" Background="{DynamicResource BorderBrush}" />
+
+                  <!-- 缩略图 + 微缩略图包统计 -->
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="两级缩略图缓存" />
+                      <TextBlock x:Name="ThumbsStatsText" Text="统计中…" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button x:Name="ClearThumbsBtn" Grid.Column="1" Classes="pill pill-sm" VerticalAlignment="Center" Content="清空" Click="OnClearThumbsClick" />
+                  </Grid>
+
+                  <!-- 历史预览缓存统计 -->
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="旧版预览缓存（原生 WIC 已免转码）" />
+                      <TextBlock x:Name="PreviewsStatsText" Text="统计中…" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                    </StackPanel>
+                    <Button x:Name="ClearPreviewsBtn" Grid.Column="1" Classes="pill pill-sm" VerticalAlignment="Center" Content="清空" Click="OnClearPreviewsClick" />
+                  </Grid>
+
+                  <!-- 数据库统计 -->
+                  <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="索引数据库" />
+                      <TextBlock x:Name="DbStatsText" Text="统计中…" FontSize="11.5" Foreground="{DynamicResource Text3Brush}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="pill pill-sm" VerticalAlignment="Center" Content="打开目录" Click="OnOpenDataDirClick" />
+                  </Grid>
+
+                  <Border Height="1" Background="{DynamicResource BorderBrush}" />
+
+                  <!-- 备份导入导出 -->
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="ExportBtn" Classes="pill pill-sm" Content="导出评分与收藏" Click="OnExportBackupClick" />
+                    <Button x:Name="ImportBtn" Classes="pill pill-sm" Content="导入备份" Click="OnImportBackupClick" />
+                  </StackPanel>
+
+                  <TextBlock x:Name="StorageMsgText" IsVisible="False" FontSize="11.5" TextWrapping="Wrap" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+  </Border>
+</UserControl>

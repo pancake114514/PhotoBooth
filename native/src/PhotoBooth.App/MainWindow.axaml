@@ -1,0 +1,268 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:PhotoBooth.App.Controls"
+        x:Class="PhotoBooth.App.MainWindow"
+        Title="PhotoBooth"
+        Icon="avares://PhotoBooth/Assets/icon.ico"
+        Width="1280"
+        Height="800"
+        MinWidth="960"
+        MinHeight="480"
+        Background="{DynamicResource BgAppBrush}"
+        Foreground="{DynamicResource Text1Brush}"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI, sans-serif">
+  <Grid x:Name="RootHost">
+    <!-- 主布局：侧边栏 + 分隔线 + 主区 -->
+    <Grid x:Name="MainSplitGrid" ColumnDefinitions="220,4,*">
+      <!-- 侧边栏 -->
+      <Border x:Name="SidebarExpanded" Grid.Column="0" Background="{DynamicResource BgSidebarBrush}">
+        <Grid RowDefinitions="52,*,Auto">
+          <!-- 顶部标题、添加相册与收起侧边栏（收起图标靠右对齐张数右缘） -->
+          <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="16,0,7,0">
+            <TextBlock Text="相册"
+                       VerticalAlignment="Center"
+                       FontSize="13.5"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource Text2Brush}" />
+            <Button x:Name="AddFolderBtn"
+                    Grid.Column="1"
+                    Classes="icon-btn"
+                    ToolTip.Tip="添加照片文件夹"
+                    Click="OnAddFolderClick">
+              <Path Width="14"
+                    Height="14"
+                    Data="M7 2.5 V11.5 M2.5 7 H11.5"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.6"
+                    StrokeLineCap="Round" />
+            </Button>
+            <Button x:Name="CollapseSidebarBtn"
+                    Grid.Column="2"
+                    Classes="icon-btn"
+                    ToolTip.Tip="收起侧边栏"
+                    Click="OnToggleSidebarClick">
+              <Path Width="14"
+                    Height="14"
+                    Data="M10 2.5 L5.5 7 L10 11.5"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.6"
+                    StrokeLineCap="Round"
+                    StrokeJoin="Round" />
+            </Button>
+          </Grid>
+
+          <!-- 相册列表 -->
+          <ScrollViewer Grid.Row="1" Padding="8,0,8,12" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="FolderListPanel" Spacing="2" />
+          </ScrollViewer>
+
+          <!-- 底部设置按钮 -->
+          <Border Grid.Row="2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="8">
+            <Button x:Name="OpenSettingsBtn"
+                    Classes="folder-item"
+                    Click="OnOpenSettingsClick">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBlock Text="⚙" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource Text3Brush}" />
+                <TextBlock Text="设置" FontSize="13" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </Border>
+        </Grid>
+      </Border>
+
+      <!-- 折叠态侧边栏 -->
+      <Border x:Name="SidebarCollapsedRail"
+              Grid.Column="0"
+              IsVisible="False"
+              Background="{DynamicResource BgSidebarBrush}">
+        <Grid RowDefinitions="*,Auto" Margin="0,0,0,12">
+          <Button Grid.Row="0"
+                  Background="Transparent"
+                  BorderThickness="0"
+                  Padding="0"
+                  CornerRadius="0"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Stretch"
+                  HorizontalContentAlignment="Center"
+                  VerticalContentAlignment="Center"
+                  Foreground="{DynamicResource Text3Brush}"
+                  ToolTip.Tip="展开侧边栏"
+                  Cursor="Hand"
+                  Click="OnToggleSidebarClick">
+            <Path Width="14"
+                  Height="14"
+                  Data="M5 2.5 L9.5 7 L5 11.5"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.6"
+                  StrokeLineCap="Round"
+                  StrokeJoin="Round" />
+          </Button>
+          <Button Grid.Row="1"
+                  Classes="icon-btn"
+                  HorizontalAlignment="Center"
+                  Margin="0,8,0,0"
+                  ToolTip.Tip="设置"
+                  Click="OnOpenSettingsClick">
+            <TextBlock Text="⚙" FontSize="14" />
+          </Button>
+        </Grid>
+      </Border>
+
+      <!-- 拖拽分隔条 -->
+      <GridSplitter x:Name="SidebarSplitter"
+                    Grid.Column="1"
+                    Background="{DynamicResource BorderBrush}"
+                    ResizeDirection="Columns"
+                    HorizontalAlignment="Stretch" />
+
+      <!-- 右侧主区 -->
+      <Grid Grid.Column="2" RowDefinitions="Auto,*" Background="{DynamicResource BgAppBrush}">
+        <!-- 工具栏（两行：相册标题 + 居中控件行） -->
+        <Border Grid.Row="0"
+                BorderBrush="{DynamicResource BorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="16,10">
+          <StackPanel Spacing="8">
+            <!-- 第 1 行：相册名 + 刷新/取消按钮 + 数量副标题 -->
+            <StackPanel Spacing="2">
+              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock x:Name="ScopeTitleText"
+                           Text="全部照片"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+                <Button x:Name="RescanBtn"
+                        Classes="round-btn"
+                        ToolTip.Tip="重新扫描"
+                        Click="OnRescanOrCancelClick">
+                  <TextBlock x:Name="RescanBtnGlyph" Text="↻" FontSize="14" />
+                </Button>
+              </StackPanel>
+              <TextBlock x:Name="ScopeSubText"
+                         Text="0 张"
+                         FontSize="11.5"
+                         Foreground="{DynamicResource Text3Brush}" />
+            </StackPanel>
+
+            <!-- 第 2 行：视图切换 / 搜索 / 过滤 / 星级筛选 / 排序（居中） -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
+              <!-- 照片 / 地图分段开关 -->
+              <Border Classes="seg">
+                <StackPanel Orientation="Horizontal">
+                  <Button x:Name="ViewGridBtn" Classes="seg-btn on" Content="照片" Click="OnViewGridClick" />
+                  <Button x:Name="ViewMapBtn" Classes="seg-btn" Content="地图" Click="OnViewMapClick" />
+                </StackPanel>
+              </Border>
+
+              <!-- 搜索框 -->
+              <Border Width="172"
+                      Height="30"
+                      CornerRadius="15"
+                      Background="{DynamicResource BgSurfaceBrush}"
+                      Padding="11,0">
+                <Grid ColumnDefinitions="Auto,*">
+                  <TextBlock Text="⌕"
+                             Grid.Column="0"
+                             FontSize="13"
+                             VerticalAlignment="Center"
+                             Margin="0,0,6,0"
+                             Foreground="{DynamicResource Text3Brush}" />
+                  <TextBox x:Name="SearchBox"
+                           Grid.Column="1"
+                           Classes="search-input"
+                           Watermark="搜索文件名…"
+                           TextChanged="OnSearchTextChanged" />
+                </Grid>
+              </Border>
+
+              <!-- 全部 / 收藏 -->
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <Button x:Name="FilterAllBtn" Classes="chip on" Content="全部" Click="OnClearFiltersClick" />
+                <Button x:Name="FilterFavBtn" Classes="chip" Click="OnToggleFavoriteFilterClick">
+                  <StackPanel Orientation="Horizontal" Spacing="5">
+                    <TextBlock Text="♥" FontSize="12" Foreground="{DynamicResource FavBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="收藏" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+              </StackPanel>
+
+              <!-- 5 颗精确星级 + 大于 N 星下拉 -->
+              <Border x:Name="StarFilterBox"
+                      CornerRadius="15"
+                      Background="{DynamicResource BgSurfaceBrush}"
+                      Padding="6,2,4,2">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <StackPanel x:Name="StarButtonsPanel" Orientation="Horizontal" />
+                  <Border Width="1" Height="16" Margin="4,0" Background="{DynamicResource BorderStrongBrush}" />
+                  <Button x:Name="GtRatingBtn"
+                          Classes="icon-btn"
+                          Width="24"
+                          Height="24"
+                          ToolTip.Tip="筛选星数大于 N 星的照片"
+                          Click="OnGtRatingButtonClick">
+                    <TextBlock x:Name="GtRatingGlyph" Text="▾" FontSize="11" />
+                  </Button>
+                </StackPanel>
+              </Border>
+
+              <!-- 排序按钮（弹出菜单） -->
+              <Button x:Name="SortBtn"
+                      Classes="chip"
+                      MinWidth="104"
+                      Click="OnSortButtonClick">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <TextBlock x:Name="SortLabelText" Text="最新优先" VerticalAlignment="Center" />
+                  <TextBlock Text="▾" FontSize="11" Foreground="{DynamicResource Text3Brush}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- 内容区：网格 / 地图 / 空态 / Toast -->
+        <Grid Grid.Row="1">
+          <!-- 照片网格层 -->
+          <Grid x:Name="GridContainer">
+            <controls:VirtualPhotoGridControl x:Name="PhotoGrid" />
+            <controls:OverlayScrollbar x:Name="GridScrollbar" />
+          </Grid>
+
+          <!-- 纯原生 Mapsui 地图视图 -->
+          <controls:NativeMapView x:Name="NativeMap" IsVisible="False" />
+
+          <!-- 空状态 -->
+          <StackPanel x:Name="EmptyStatePanel"
+                      IsVisible="False"
+                      VerticalAlignment="Center"
+                      HorizontalAlignment="Center"
+                      Spacing="8">
+            <TextBlock Text="暂无照片" FontSize="14" Foreground="{DynamicResource Text2Brush}" HorizontalAlignment="Center" />
+            <TextBlock Text="点击左侧 + 添加包含照片的文件夹，或点击相册名右侧刷新按钮重新扫描"
+                       FontSize="12"
+                       Foreground="{DynamicResource Text3Brush}"
+                       HorizontalAlignment="Center" />
+          </StackPanel>
+
+          <!-- 顶部临时提示 Toast -->
+          <Border x:Name="NoticeToast"
+                  IsVisible="False"
+                  IsHitTestVisible="False"
+                  VerticalAlignment="Top"
+                  HorizontalAlignment="Center"
+                  Margin="0,12,0,0"
+                  Padding="16,6"
+                  CornerRadius="15"
+                  Background="{DynamicResource BgElevatedBrush}"
+                  BorderBrush="{DynamicResource BorderStrongBrush}"
+                  BorderThickness="1">
+            <TextBlock x:Name="NoticeToastText" FontSize="12" Foreground="{DynamicResource Text1Brush}" />
+          </Border>
+        </Grid>
+      </Grid>
+    </Grid>
+
+    <!-- 大图预览浮层与设置弹窗 -->
+    <controls:LightboxOverlay x:Name="Lightbox" IsVisible="False" />
+    <controls:SettingsModalControl x:Name="SettingsModal" IsVisible="False" />
+  </Grid>
+</Window>

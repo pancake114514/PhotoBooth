@@ -1,0 +1,283 @@
+using PhotoBooth.Core.Services;
+using PhotoBooth.Windows;
+using SkiaSharp;
+using Xunit;
+
+namespace PhotoBooth.Tests;
+
+public sealed class CacheAndDecoderTests : IDisposable
+{
+    private readonly List<string> _tmpDirs = [];
+
+    private string CreateTempDir(string prefix)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"{prefix}{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        _tmpDirs.Add(dir);
+        return dir;
+    }
+
+    private static void WriteTestJpeg(string path, int width, int height)
+    {
+        using var bmp = new SKBitmap(width, height);
+        using (var canvas = new SKCanvas(bmp))
+        {
+            canvas.Clear(new SKColor(40, 120, 210));
+        }
+        using var img = SKImage.FromBitmap(bmp);
+        using var data = img.Encode(SKEncodedImageFormat.Jpeg, 85);
+        using var fs = File.OpenWrite(path);
+        data.SaveTo(fs);
+    }
+
+    public void Dispose()
+    {
+        foreach (var dir in _tmpDirs)
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task WicImageDecoder_AndTwoTierThumbManager_GenerateAndMigrateCleanly()
+    {
+        var oldCache = CreateTempDir("pb-cache-old-");
+        var newCache = CreateTempDir("pb-cache-new-");
+        var albumDir = CreateTempDir("pb-album-");
+        var photoPath = Path.Combine(albumDir, "sample.jpg");
+        WriteTestJpeg(photoPath, 1200, 800);
+
+        var decoder = new WicImageDecoder();
+        using var mgr = new TwoTierThumbManager(decoder);
+        mgr.InitWithFallback("", oldCache);
+
+        // 生成 384px 缩略图 + 96px 微缩略图包
+        var gen = await mgr.GenerateThumbAsync(photoPath, urgent: true);
+        Assert.NotNull(gen.ThumbPath);
+        Assert.Equal(1200, gen.Width);
+        Assert.Equal(800, gen.Height);
+        Assert.True(File.Exists(Path.Combine(oldCache, "thumbs", gen.ThumbPath!)));
+
+        var statsBefore = mgr.GetStorageStats(Path.Combine(oldCache, "photobooth.db"));
+        Assert.Equal(1, statsBefore.ThumbsCount);
+        Assert.Equal(1, statsBefore.MicroThumbsCount);
+
+        // 目标校验：拒绝相册内路径与重复路径
+        Assert.False(TwoTierThumbManager.ValidateCacheTargetDir(oldCache, oldCache, [albumDir]).Ok);
+        Assert.False(TwoTierThumbManager.ValidateCacheTargetDir(Path.Combine(albumDir, "c"), oldCache, [albumDir]).Ok);
+        Assert.True(TwoTierThumbManager.ValidateCacheTargetDir(newCache, oldCache, [albumDir]).Ok);
+
+        // 完整迁移到新目录（含 micro-thumbs.db）
+        var unrelated = Path.Combine(oldCache, "user-note.txt");
+        File.WriteAllText(unrelated, "keep");
+        var phases = new List<string>();
+        var mig = await mgr.MigrateCacheDirectoryAsync(newCache, migrateFiles: true, p => phases.Add(p.Phase));
+        Assert.Null(mig.Error);
+        Assert.False(mig.Canceled);
+        Assert.True(mig.MovedFiles >= 2);
+        Assert.Equal(Path.GetFullPath(newCache), mgr.CacheBaseDir);
+        Assert.True(File.Exists(Path.Combine(newCache, "thumbs", gen.ThumbPath!)));
+        Assert.False(File.Exists(Path.Combine(oldCache, "thumbs", gen.ThumbPath!)));
+        Assert.True(File.Exists(unrelated));
+        Assert.Contains("copying", phases);
+        Assert.Contains("done", phases);
+
+        var statsAfter = mgr.GetStorageStats(Path.Combine(oldCache, "photobooth.db"));
+        Assert.Equal(1, statsAfter.ThumbsCount);
+        Assert.Equal(1, statsAfter.MicroThumbsCount);
+    }
+
+    [Fact]
+    public void WicComDecoder_DecodesAndScalesDirectly()
+    {
+        var dir = CreateTempDir("pb-wic-");
+        var photoPath = Path.Combine(dir, "wic_test.jpg");
+        WriteTestJpeg(photoPath, 1600, 1200);
+
+        var full = WicImageDecoder.TryDecodeWithWic(photoPath, null);
+        Assert.NotNull(full);
+        using (full!.Bitmap)
+        {
+            Assert.Equal(1600, full.OriginalWidth);
+            Assert.Equal(1200, full.OriginalHeight);
+            Assert.Equal(1600, full.Bitmap.Width);
+            Assert.Equal(1200, full.Bitmap.Height);
+        }
+
+        var scaled = WicImageDecoder.TryDecodeWithWic(photoPath, 384);
+        Assert.NotNull(scaled);
+        using (scaled!.Bitmap)
+        {
+            Assert.Equal(1600, scaled.OriginalWidth);
+            Assert.Equal(1200, scaled.OriginalHeight);
+            Assert.Equal(384, scaled.Bitmap.Width);
+            Assert.Equal(288, scaled.Bitmap.Height);
+        }
+    }
+
+    [Fact]
+    public async Task FolderScanner_IncrementalScanAndSkipCacheDirs()
+    {
+        var cacheDir = CreateTempDir("pb-scan-cache-");
+        var albumDir = CreateTempDir("pb-scan-album-");
+        var dbPath = Path.Combine(cacheDir, "photobooth.db");
+        WriteTestJpeg(Path.Combine(albumDir, "a.jpg"), 800, 600);
+        WriteTestJpeg(Path.Combine(albumDir, "b.jpg"), 600, 800);
+
+        using var repo = new SqliteRepository(dbPath);
+        using var thumbs = new TwoTierThumbManager(new WicImageDecoder());
+        thumbs.InitWithFallback("", cacheDir);
+        var scanner = new FolderScanner(repo, thumbs);
+
+        var folder = repo.AddFolder(albumDir, "TestAlbum");
+        await scanner.ScanFolderAsync(folder.Id, folder.Path);
+        Assert.Equal(2, repo.ListPhotos(folder.Id, 0, 10).Total);
+
+        // 再次增量扫描应跳过全部 2 张未变化照片
+        string? doneMsg = null;
+        scanner.ProgressChanged += p =>
+        {
+            if (p.Phase == "done") doneMsg = p.Message;
+        };
+        await scanner.ScanFolderAsync(folder.Id, folder.Path);
+        Assert.Contains("跳过 2 张", doneMsg ?? "");
+    }
+
+    [Fact]
+    public async Task TwoTierThumbManager_LargeViewportBurst_KeepsAllVisibleTilesHdWithoutEviction()
+    {
+        var cacheDir = CreateTempDir("pb-hd-burst-");
+        var thumbsDir = Path.Combine(cacheDir, "thumbs");
+        Directory.CreateDirectory(thumbsDir);
+
+        // 生成一张真实 384x512 JPEG（每张解码占 786KB，模拟 2K 屏首屏 260 张 > 旧 160MB 阈值）
+        var templatePath = Path.Combine(cacheDir, "tpl.jpg");
+        WriteTestJpeg(templatePath, 384, 512);
+        var jpegBytes = await File.ReadAllBytesAsync(templatePath);
+
+        const int totalTiles = 260;
+        var keys = new string[totalTiles];
+        for (var i = 0; i < totalTiles; i++)
+        {
+            keys[i] = $"tile_{i:D4}.jpg";
+            await File.WriteAllBytesAsync(Path.Combine(thumbsDir, keys[i]), jpegBytes);
+        }
+
+        using var mgr = new TwoTierThumbManager(new WicImageDecoder());
+        mgr.InitWithFallback("", cacheDir);
+        mgr.EnsureHdCacheForTiles(totalTiles + 32);
+
+        using var cts = new CancellationTokenSource();
+        var doneCount = 0;
+        var allReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mgr.ThumbnailReady += key =>
+        {
+            if (mgr.TryGetMemoryImage(key).IsHd && Interlocked.Increment(ref doneCount) == totalTiles)
+            {
+                allReady.TrySetResult(true);
+            }
+        };
+
+        for (var i = 0; i < totalTiles; i++)
+        {
+            mgr.RequestLoad(keys[i], null, loadHd: true, cts.Token, highPriority: i < 160);
+        }
+
+        var completed = await Task.WhenAny(allReady.Task, Task.Delay(15000));
+        Assert.Same(allReady.Task, completed);
+
+        // 确认第 0 张到最后一张全部保持 HD，未被后续预取淘汰回退到模糊微缩略图
+        for (var i = 0; i < totalTiles; i++)
+        {
+            var (img, isHd) = mgr.TryGetMemoryImage(keys[i]);
+            Assert.NotNull(img);
+            Assert.True(isHd, $"Tile {i} fell back from HD");
+        }
+    }
+
+    [Fact]
+    public async Task TwoTierThumbManager_CanceledPreviousRequest_DoesNotDropFreshHdRequest()
+    {
+        var cacheDir = CreateTempDir("pb-hd-cancel-");
+        var thumbsDir = Path.Combine(cacheDir, "thumbs");
+        Directory.CreateDirectory(thumbsDir);
+
+        const string key = "cancel_race.jpg";
+        WriteTestJpeg(Path.Combine(thumbsDir, key), 384, 512);
+
+        using var mgr = new TwoTierThumbManager(new WicImageDecoder());
+        mgr.InitWithFallback("", cacheDir);
+
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mgr.ThumbnailReady += k =>
+        {
+            if (k == key && mgr.TryGetMemoryImage(k).IsHd) ready.TrySetResult(true);
+        };
+
+        using var oldCts = new CancellationTokenSource();
+        using var newCts = new CancellationTokenSource();
+        mgr.RequestLoad(key, null, loadHd: true, oldCts.Token, highPriority: true);
+        oldCts.Cancel();
+        mgr.RequestLoad(key, null, loadHd: true, newCts.Token, highPriority: true);
+
+        var completed = await Task.WhenAny(ready.Task, Task.Delay(5000));
+        Assert.Same(ready.Task, completed);
+        var (img, isHd) = mgr.TryGetMemoryImage(key);
+        Assert.NotNull(img);
+        Assert.True(isHd);
+    }
+
+    [Fact]
+    public async Task TwoTierThumbManager_RapidScrubCancelStorm_NeverDeadlocks()
+    {
+        var cacheDir = CreateTempDir("pb-scrub-storm-");
+        var thumbsDir = Path.Combine(cacheDir, "thumbs");
+        Directory.CreateDirectory(thumbsDir);
+
+        var tpl = Path.Combine(cacheDir, "tpl.jpg");
+        WriteTestJpeg(tpl, 256, 256);
+        var bytes = await File.ReadAllBytesAsync(tpl);
+        for (var i = 0; i < 60; i++)
+        {
+            await File.WriteAllBytesAsync(Path.Combine(thumbsDir, $"s_{i:D3}.jpg"), bytes);
+        }
+
+        using var mgr = new TwoTierThumbManager(new WicImageDecoder());
+        mgr.InitWithFallback("", cacheDir);
+
+        // 模拟高频狂拖滚动条：连续 80 轮批量发起并立刻并发取消，验证绝不死锁
+        var stormTask = Task.Run(async () =>
+        {
+            for (var round = 0; round < 80; round++)
+            {
+                using var cts = new CancellationTokenSource();
+                for (var i = 0; i < 40; i++)
+                {
+                    var key = $"s_{(round + i) % 60:D3}.jpg";
+                    mgr.RequestLoad(key, null, loadHd: round % 2 == 0, cts.Token, highPriority: i < 20);
+                }
+                if (round % 3 == 0) await Task.Delay(1);
+                cts.Cancel();
+            }
+        });
+
+        var done = await Task.WhenAny(stormTask, Task.Delay(10000));
+        Assert.Same(stormTask, done);
+        await stormTask;
+
+        // 狂拖结束后最后一次高清加载仍可正常完成
+        var finalReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mgr.ThumbnailReady += k =>
+        {
+            if (k == "s_000.jpg" && mgr.TryGetMemoryImage(k).IsHd) finalReady.TrySetResult(true);
+        };
+        if (!mgr.TryGetMemoryImage("s_000.jpg").IsHd)
+        {
+            using var finalCts = new CancellationTokenSource();
+            mgr.RequestLoad("s_000.jpg", null, loadHd: true, finalCts.Token, highPriority: true);
+            var ok = await Task.WhenAny(finalReady.Task, Task.Delay(5000));
+            Assert.Same(finalReady.Task, ok);
+        }
+        Assert.True(mgr.TryGetMemoryImage("s_000.jpg").IsHd);
+    }
+}

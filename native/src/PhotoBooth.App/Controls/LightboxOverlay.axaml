@@ -1,0 +1,268 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:PhotoBooth.App.Controls"
+             x:Class="PhotoBooth.App.Controls.LightboxOverlay"
+             Focusable="True"
+             Background="#000000">
+  <Grid ColumnDefinitions="*,Auto">
+    <!-- 左侧主舞台 + 28px 底部薄工具栏 -->
+    <Grid Grid.Column="0" RowDefinitions="*,Auto">
+      <Grid Grid.Row="0">
+        <controls:LightboxCanvasControl x:Name="Canvas" />
+
+        <!-- 暗调液态玻璃浮动圆形按钮（鼠标移动显现，静止自动淡出；纯矢量 Path 严格居中） -->
+        <Button x:Name="CloseBtn"
+                Classes="lb-round"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Margin="0,16,16,0"
+                Opacity="0"
+                IsHitTestVisible="False"
+                ToolTip.Tip="关闭预览 (Esc)"
+                Click="OnCloseBtnClick">
+          <Path Width="16"
+                Height="16"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Data="M3.5 3.5 L12.5 12.5 M12.5 3.5 L3.5 12.5"
+                Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                StrokeThickness="1.8"
+                StrokeLineCap="Round" />
+        </Button>
+
+        <Button x:Name="ExpandSideBtn"
+                Classes="lb-round"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Margin="0,16,68,0"
+                IsVisible="False"
+                Opacity="0"
+                IsHitTestVisible="False"
+                ToolTip.Tip="展开信息栏 (Tab)"
+                Click="OnToggleSideClick">
+          <Path Width="16"
+                Height="16"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Data="M3.5 2.5 H12.5 A1.5 1.5 0 0 1 14 4 V12 A1.5 1.5 0 0 1 12.5 13.5 H3.5 A1.5 1.5 0 0 1 2 12 V4 A1.5 1.5 0 0 1 3.5 2.5 Z M10 2.5 V13.5"
+                Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                StrokeThickness="1.5"
+                StrokeLineCap="Round"
+                StrokeJoin="Round" />
+        </Button>
+
+        <Button x:Name="PrevFloatBtn"
+                Classes="lb-round"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                Margin="16,0,0,0"
+                Opacity="0"
+                IsHitTestVisible="False"
+                ToolTip.Tip="上一张 (←)"
+                Click="OnPrevClick">
+          <Path Width="18"
+                Height="18"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Data="M11 3.5 L6 9 L11 14.5"
+                Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                StrokeThickness="1.9"
+                StrokeLineCap="Round"
+                StrokeJoin="Round" />
+        </Button>
+
+        <Button x:Name="NextFloatBtn"
+                Classes="lb-round"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Margin="0,0,16,0"
+                Opacity="0"
+                IsHitTestVisible="False"
+                ToolTip.Tip="下一张 (→)"
+                Click="OnNextClick">
+          <Path Width="18"
+                Height="18"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Data="M7 3.5 L12 9 L7 14.5"
+                Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                StrokeThickness="1.9"
+                StrokeLineCap="Round"
+                StrokeJoin="Round" />
+        </Button>
+
+        <!-- 居中玻璃提示 Toast -->
+        <Border x:Name="ToastBorder"
+                IsVisible="False"
+                IsHitTestVisible="False"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,22,0,0"
+                Padding="16,6"
+                CornerRadius="15"
+                Background="#D81E1E20"
+                BorderBrush="#24FFFFFF"
+                BorderThickness="1">
+          <TextBlock x:Name="ToastText" FontSize="12" Foreground="#FFFFFF" />
+        </Border>
+
+        <!-- 幻灯片进度条 -->
+        <ProgressBar x:Name="SlideshowProgress"
+                     IsVisible="False"
+                     VerticalAlignment="Bottom"
+                     Height="2"
+                     Minimum="0"
+                     Maximum="100"
+                     Foreground="{DynamicResource AccentBrush}"
+                     Background="#14FFFFFF" />
+      </Grid>
+
+      <!-- 底部 28px 薄工具栏（不遮挡照片区域） -->
+      <Border x:Name="BottomBar"
+              Grid.Row="1"
+              Height="28"
+              Background="#0A0A0C"
+              BorderBrush="#14FFFFFF"
+              BorderThickness="0,1,0,0">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="2">
+          <Button x:Name="SlideshowBtn" Classes="lb-tool-btn" ToolTip.Tip="幻灯片播放" Click="OnToggleSlideshowClick" Content="▶" />
+          <Border Width="1" Height="12" Margin="4,0" Background="#1FFFFFFF" />
+          <Button x:Name="FitBtn" Classes="lb-tool-btn on" ToolTip.Tip="适应窗口 (1)" Click="OnFitClick" Content="适应" />
+          <Button x:Name="ActualBtn" Classes="lb-tool-btn" ToolTip.Tip="原始尺寸 (2)" Click="OnActualClick" Content="1:1" />
+          <Border Width="1" Height="12" Margin="4,0" Background="#1FFFFFFF" />
+          <Button x:Name="FullscreenBtn" Classes="lb-tool-btn" ToolTip.Tip="全屏" Click="OnFullscreenClick" Content="⛶" />
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- 右侧 320px EXIF 信息栏 -->
+    <Border x:Name="SidePanel"
+            Grid.Column="1"
+            Width="320"
+            Background="{DynamicResource BgSidebarBrush}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="1,0,0,0">
+      <Grid RowDefinitions="Auto,Auto,Auto,*">
+        <!-- 顶部文件名 + 收起 -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="16,10,10,10">
+          <TextBlock x:Name="SideFileName"
+                     FontSize="13"
+                     FontWeight="SemiBold"
+                     TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center" />
+          <Button Grid.Column="1"
+                  Classes="icon-btn"
+                  ToolTip.Tip="收起信息栏 (Tab)"
+                  Click="OnToggleSideClick">
+            <Path Width="16"
+                  Height="16"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Center"
+                  Data="M3.5 2.5 H12.5 A1.5 1.5 0 0 1 14 4 V12 A1.5 1.5 0 0 1 12.5 13.5 H3.5 A1.5 1.5 0 0 1 2 12 V4 A1.5 1.5 0 0 1 3.5 2.5 Z M10 2.5 V13.5"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.5"
+                  StrokeLineCap="Round"
+                  StrokeJoin="Round" />
+          </Button>
+        </Grid>
+
+        <!-- 收藏 + 5 星评分 -->
+        <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,1" Padding="14,8">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Button x:Name="FavBtn"
+                    Classes="icon-btn"
+                    Width="32"
+                    Height="32"
+                    ToolTip.Tip="收藏"
+                    Click="OnToggleFavoriteClick">
+              <TextBlock x:Name="FavGlyph" Text="♥" FontSize="17" />
+            </Button>
+            <StackPanel x:Name="SideStarsPanel" Orientation="Horizontal" Spacing="2" />
+          </StackPanel>
+        </Border>
+
+        <!-- 计数 + 缩放指示 -->
+        <Border Grid.Row="2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="16,10">
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <TextBlock x:Name="CounterText" FontSize="12" Foreground="{DynamicResource Text2Brush}" VerticalAlignment="Center" />
+            <Border x:Name="ZoomBadge"
+                    IsVisible="False"
+                    Padding="8,1"
+                    CornerRadius="10"
+                    Background="{DynamicResource AccentSoftBrush}">
+              <TextBlock x:Name="ZoomBadgeText" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+            </Border>
+            <Border x:Name="ActualBadge"
+                    IsVisible="False"
+                    Padding="8,1"
+                    CornerRadius="10"
+                    Background="{DynamicResource AccentSoftBrush}">
+              <TextBlock Text="1:1" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+            </Border>
+          </StackPanel>
+        </Border>
+
+        <!-- EXIF 详情 + 路径（右键定位） + 位置 + 迷你地图框 -->
+        <ScrollViewer Grid.Row="3" Padding="16,14,16,16">
+          <StackPanel Spacing="12">
+            <Grid x:Name="ExifGrid" ColumnDefinitions="Auto,16,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+              <TextBlock Grid.Row="0" Grid.Column="0" Text="拍摄时间" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValTakenAt" Grid.Row="0" Grid.Column="2" FontSize="12" Margin="0,0,0,7" TextWrapping="Wrap" />
+
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="设备" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValDevice" Grid.Row="1" Grid.Column="2" FontSize="12" Margin="0,0,0,7" TextWrapping="Wrap" />
+
+              <TextBlock Grid.Row="2" Grid.Column="0" Text="镜头" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValLens" Grid.Row="2" Grid.Column="2" FontSize="12" Margin="0,0,0,7" TextWrapping="Wrap" />
+
+              <TextBlock Grid.Row="3" Grid.Column="0" Text="焦距" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValFocal" Grid.Row="3" Grid.Column="2" FontSize="12" Margin="0,0,0,7" />
+
+              <TextBlock Grid.Row="4" Grid.Column="0" Text="光圈" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValAperture" Grid.Row="4" Grid.Column="2" FontSize="12" Margin="0,0,0,7" />
+
+              <TextBlock Grid.Row="5" Grid.Column="0" Text="快门" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValExposure" Grid.Row="5" Grid.Column="2" FontSize="12" Margin="0,0,0,7" />
+
+              <TextBlock Grid.Row="6" Grid.Column="0" Text="ISO" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValIso" Grid.Row="6" Grid.Column="2" FontSize="12" Margin="0,0,0,7" />
+
+              <TextBlock Grid.Row="7" Grid.Column="0" Text="尺寸" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValDims" Grid.Row="7" Grid.Column="2" FontSize="12" Margin="0,0,0,7" />
+
+              <TextBlock Grid.Row="8" Grid.Column="0" Text="文件大小" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValSize" Grid.Row="8" Grid.Column="2" FontSize="12" Margin="0,0,0,7" />
+
+              <!-- 路径（支持右键打开资源管理器定位） -->
+              <TextBlock Grid.Row="9" Grid.Column="0" Text="路径" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValPath"
+                         Grid.Row="9"
+                         Grid.Column="2"
+                         Margin="0,0,0,7"
+                         FontFamily="Cascadia Code, Consolas, monospace"
+                         FontSize="11"
+                         Foreground="{DynamicResource Text2Brush}"
+                         TextWrapping="Wrap"
+                         Cursor="Hand"
+                         PointerPressed="OnPathPointerPressed" />
+
+              <!-- 位置（位于路径下方） -->
+              <TextBlock Grid.Row="10" Grid.Column="0" Text="位置" FontSize="12" Foreground="{DynamicResource Text3Brush}" />
+              <TextBlock x:Name="ValGps" Grid.Row="10" Grid.Column="2" FontSize="12" TextWrapping="Wrap" />
+            </Grid>
+
+            <!-- 迷你地图框宿主（M6 接入原生 Mapsui MiniPhotoMap） -->
+            <Border x:Name="MiniMapHost"
+                    IsVisible="False"
+                    Height="196"
+                    CornerRadius="10"
+                    ClipToBounds="True"
+                    BorderBrush="{DynamicResource BorderStrongBrush}"
+                    BorderThickness="1"
+                    Background="{DynamicResource BgSurfaceBrush}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

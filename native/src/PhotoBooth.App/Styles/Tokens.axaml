@@ -1,0 +1,92 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Dark">
+      <Color x:Key="BgAppColor">#0c0c0d</Color>
+      <Color x:Key="BgSidebarColor">#121213</Color>
+      <Color x:Key="BgSurfaceColor">#1a1a1c</Color>
+      <Color x:Key="BgSurface2Color">#262628</Color>
+      <Color x:Key="BgActiveColor">#2a2a2d</Color>
+      <Color x:Key="BgElevatedColor">#2c2c2f</Color>
+      <Color x:Key="BgInputColor">#0c0c0d</Color>
+
+      <Color x:Key="BorderColor">#12FFFFFF</Color>
+      <Color x:Key="BorderStrongColor">#1FFFFFFF</Color>
+      <Color x:Key="GridSeamColor">#1D1D1E</Color>
+
+      <Color x:Key="Text1Color">#EDFFFFFF</Color>
+      <Color x:Key="Text2Color">#9EFFFFFF</Color>
+      <Color x:Key="Text3Color">#75FFFFFF</Color>
+
+      <Color x:Key="AccentColor">#2997ff</Color>
+      <Color x:Key="AccentSoftColor">#292997ff</Color>
+      <Color x:Key="FavColor">#ff453a</Color>
+      <Color x:Key="StarColor">#ffd60a</Color>
+      <Color x:Key="OkTextColor">#5ac8fa</Color>
+
+      <Color x:Key="BtnHoverColor">#353539</Color>
+      <Color x:Key="SegActiveBgColor">#3a3a3e</Color>
+      <Color x:Key="SegActiveTextColor">#FFFFFF</Color>
+      <Color x:Key="GlassBgColor">#D11E1E20</Color>
+      <Color x:Key="GlassHoverColor">#1FFFFFFF</Color>
+      <Color x:Key="GlassActiveColor">#33FFFFFF</Color>
+      <Color x:Key="GlassActiveTextColor">#FFFFFF</Color>
+    </ResourceDictionary>
+
+    <ResourceDictionary x:Key="Light">
+      <Color x:Key="BgAppColor">#f5f5f7</Color>
+      <Color x:Key="BgSidebarColor">#ececef</Color>
+      <Color x:Key="BgSurfaceColor">#e4e4e8</Color>
+      <Color x:Key="BgSurface2Color">#d6d6dc</Color>
+      <Color x:Key="BgActiveColor">#dcdce2</Color>
+      <Color x:Key="BgElevatedColor">#ffffff</Color>
+      <Color x:Key="BgInputColor">#ffffff</Color>
+
+      <Color x:Key="BorderColor">#14000000</Color>
+      <Color x:Key="BorderStrongColor">#24000000</Color>
+      <Color x:Key="GridSeamColor">#E1E1E3</Color>
+
+      <Color x:Key="Text1Color">#E0000000</Color>
+      <Color x:Key="Text2Color">#9E000000</Color>
+      <Color x:Key="Text3Color">#73000000</Color>
+
+      <Color x:Key="AccentColor">#007aff</Color>
+      <Color x:Key="AccentSoftColor">#24007aff</Color>
+      <Color x:Key="FavColor">#ff3b30</Color>
+      <Color x:Key="StarColor">#d99400</Color>
+      <Color x:Key="OkTextColor">#007aff</Color>
+
+      <Color x:Key="BtnHoverColor">#cfd0d6</Color>
+      <Color x:Key="SegActiveBgColor">#ffffff</Color>
+      <Color x:Key="SegActiveTextColor">#E6000000</Color>
+      <Color x:Key="GlassBgColor">#E0FFFFFF</Color>
+      <Color x:Key="GlassHoverColor">#12000000</Color>
+      <Color x:Key="GlassActiveColor">#22000000</Color>
+      <Color x:Key="GlassActiveTextColor">#EB000000</Color>
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+
+  <SolidColorBrush x:Key="BgAppBrush" Color="{DynamicResource BgAppColor}" />
+  <SolidColorBrush x:Key="BgSidebarBrush" Color="{DynamicResource BgSidebarColor}" />
+  <SolidColorBrush x:Key="BgSurfaceBrush" Color="{DynamicResource BgSurfaceColor}" />
+  <SolidColorBrush x:Key="BgSurface2Brush" Color="{DynamicResource BgSurface2Color}" />
+  <SolidColorBrush x:Key="BgActiveBrush" Color="{DynamicResource BgActiveColor}" />
+  <SolidColorBrush x:Key="BgElevatedBrush" Color="{DynamicResource BgElevatedColor}" />
+  <SolidColorBrush x:Key="BgInputBrush" Color="{DynamicResource BgInputColor}" />
+  <SolidColorBrush x:Key="BorderBrush" Color="{DynamicResource BorderColor}" />
+  <SolidColorBrush x:Key="BorderStrongBrush" Color="{DynamicResource BorderStrongColor}" />
+  <SolidColorBrush x:Key="Text1Brush" Color="{DynamicResource Text1Color}" />
+  <SolidColorBrush x:Key="Text2Brush" Color="{DynamicResource Text2Color}" />
+  <SolidColorBrush x:Key="Text3Brush" Color="{DynamicResource Text3Color}" />
+  <SolidColorBrush x:Key="AccentBrush" Color="{DynamicResource AccentColor}" />
+  <SolidColorBrush x:Key="AccentSoftBrush" Color="{DynamicResource AccentSoftColor}" />
+  <SolidColorBrush x:Key="FavBrush" Color="{DynamicResource FavColor}" />
+  <SolidColorBrush x:Key="StarBrush" Color="{DynamicResource StarColor}" />
+  <SolidColorBrush x:Key="BtnHoverBrush" Color="{DynamicResource BtnHoverColor}" />
+  <SolidColorBrush x:Key="SegActiveBgBrush" Color="{DynamicResource SegActiveBgColor}" />
+  <SolidColorBrush x:Key="SegActiveTextBrush" Color="{DynamicResource SegActiveTextColor}" />
+  <SolidColorBrush x:Key="GlassBgBrush" Color="{DynamicResource GlassBgColor}" />
+  <SolidColorBrush x:Key="GlassHoverBrush" Color="{DynamicResource GlassHoverColor}" />
+  <SolidColorBrush x:Key="GlassActiveBrush" Color="{DynamicResource GlassActiveColor}" />
+  <SolidColorBrush x:Key="GlassActiveTextBrush" Color="{DynamicResource GlassActiveTextColor}" />
+</ResourceDictionary>

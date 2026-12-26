@@ -20,3 +20,11 @@ reasonix.toml
 
 # 本地设计预览
 design-preview/
+
+# .NET / Visual Studio
+native/**/bin/
+native/**/obj/
+native/publish/
+native/dist/
+.vs/
+*.user

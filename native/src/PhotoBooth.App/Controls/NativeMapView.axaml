@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mapsui="clr-namespace:Mapsui.UI.Avalonia;assembly=Mapsui.UI.Avalonia"
+             x:Class="PhotoBooth.App.Controls.NativeMapView">
+  <Grid Background="{DynamicResource BgSurfaceBrush}">
+    <mapsui:MapControl x:Name="MapCtrl" />
+
+    <!-- 顶部无 GPS / 统计提示胶囊 -->
+    <Border x:Name="NotePill"
+            IsVisible="False"
+            IsHitTestVisible="False"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Top"
+            Margin="0,12,0,0"
+            Padding="14,6"
+            CornerRadius="15"
+            Background="{DynamicResource BgElevatedBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
+            BorderThickness="1">
+      <TextBlock x:Name="NoteText" FontSize="12" Foreground="{DynamicResource Text1Brush}" />
+    </Border>
+
+    <!-- 右下角底图切换胶囊 -->
+    <Border HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="0,0,12,18"
+            Padding="3"
+            CornerRadius="16"
+            Background="{DynamicResource GlassBgBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
+            BorderThickness="1">
+      <StackPanel x:Name="BasemapSwitchPanel" Orientation="Horizontal" Spacing="2" />
+    </Border>
+
+    <!-- 左上角缩放按钮 -->
+    <Border HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Margin="12,12,0,0"
+            CornerRadius="16"
+            ClipToBounds="True"
+            Background="{DynamicResource BgElevatedBrush}"
+            BorderBrush="{DynamicResource BorderStrongBrush}"
+            BorderThickness="1">
+      <StackPanel>
+        <Button Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0"
+                Content="+" FontSize="16" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Cursor="Hand" Click="OnZoomInClick" />
+        <Border Height="1" Background="{DynamicResource BorderStrongBrush}" />
+        <Button Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0"
+                Content="−" FontSize="16" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Cursor="Hand" Click="OnZoomOutClick" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>
