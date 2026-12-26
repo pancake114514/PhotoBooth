@@ -47,10 +47,13 @@ public sealed class VirtualPhotoGridControl : Control
     private int _scrollDir = 1;
     private long _lastFastScrollTick;
     private long _lastScrollToTick;
-    private long _lastCtsResetTick;
+    private long _lastThumbRedrawTick;
     private int _redrawQueued;
     private volatile bool _thumbnailReadyDuringAnim;
     private int _hdHealQueued;
+    private bool _scrubFramePending;
+    private (int Start, int End)? _pendingEnsureRange;
+    private readonly List<string> _scrubKeyBuffer = new(256);
     private CancellationTokenSource _viewportCts = new();
 
     private static readonly Dictionary<long, GridRect> EmptyFlipRects = [];
@@ -64,12 +67,14 @@ public sealed class VirtualPhotoGridControl : Control
     private double _flipScrollAtStart;
     private Dictionary<long, GridRect> _flipFromRects = EmptyFlipRects;
 
-    // 统一 VSync 动画循环、宽度拖拽防抖与快拖停手高清升级定时器
+    // 统一 VSync 动画循环、宽度拖拽防抖、快拖分页防抖与高清升级定时器
     private volatile bool _animLoopRunning;
     private long _lastAnimTicks;
     private (int Start, int End, int Count, int Cell) _lastPrefetchWindow = (-1, -1, -1, -1);
     private readonly DispatcherTimer _resizeSettleTimer;
     private readonly DispatcherTimer _scrubSettleTimer;
+    private readonly DispatcherTimer _scrubPageDebounceTimer;
+    private readonly DispatcherTimer _thumbRedrawTimer;
 
     public event Action<int>? PhotoActivated;
     public event Action<int>? CellSizeChanged;
@@ -108,6 +113,19 @@ public sealed class VirtualPhotoGridControl : Control
             _resizeSettleTimer.Stop();
             SettleLayoutWidth();
         };
+        _scrubPageDebounceTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(35)
+        };
+        _scrubPageDebounceTimer.Tick += (_, _) =>
+        {
+            _scrubPageDebounceTimer.Stop();
+            if (_pendingEnsureRange is { } pending)
+            {
+                _pendingEnsureRange = null;
+                _ensureRange?.Invoke(pending.Start, pending.End);
+            }
+        };
         _scrubSettleTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(150)
@@ -115,8 +133,21 @@ public sealed class VirtualPhotoGridControl : Control
         _scrubSettleTimer.Tick += (_, _) =>
         {
             _scrubSettleTimer.Stop();
+            _scrubPageDebounceTimer.Stop();
+            _pendingEnsureRange = null;
+            _thumbs?.SetScrubMode(false);
             _lastPrefetchWindow = (-1, -1, -1, -1);
             RequestViewportDataAndRedraw(revealScrollbar: false);
+        };
+        _thumbRedrawTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        _thumbRedrawTimer.Tick += (_, _) =>
+        {
+            _thumbRedrawTimer.Stop();
+            _lastThumbRedrawTick = Environment.TickCount64;
+            InvalidateVisual();
         };
     }
 
@@ -136,12 +167,17 @@ public sealed class VirtualPhotoGridControl : Control
     {
         _resizeSettleTimer.Stop();
         _scrubSettleTimer.Stop();
+        _scrubPageDebounceTimer.Stop();
+        _thumbRedrawTimer.Stop();
+        _pendingEnsureRange = null;
+        _scrubFramePending = false;
         CancelFlip();
         _animLoopRunning = false;
         _thumbnailReadyDuringAnim = false;
         _lastAnimTicks = 0;
         if (_thumbs is not null)
         {
+            _thumbs.SetScrubMode(false);
             _thumbs.ThumbnailReady -= OnThumbnailReady;
             _thumbs = null;
         }
@@ -175,7 +211,7 @@ public sealed class VirtualPhotoGridControl : Control
         RequestViewportDataAndRedraw(revealScrollbar: false);
     }
 
-    /// <summary>直接定位滚动（供拖动悬浮滚动条 / 精密触控板使用，1:1 零延迟跟手）</summary>
+    /// <summary>直接定位滚动（供拖动悬浮滚动条 / 精密触控板使用，1:1 零延迟跟手；高回报率拖动按 VSync 合批避免 CPU 风暴）</summary>
     public void ScrollTo(double top, bool revealScrollbar = true, bool fromScrollbarDrag = false)
     {
         var maxScroll = ComputeCurrentMaxScroll();
@@ -189,28 +225,60 @@ public sealed class VirtualPhotoGridControl : Control
         _lastScrollToTick = now;
         var velocityPxPerSec = delta * 1000.0 / dtMs;
 
-        // 拖动滚动条或高速掠过时进入 scrubbing 轻量模式：只出 96px 微缩略图，避免高刷新率鼠标触发海量 HD 磁盘读
-        if (fromScrollbarDrag || delta > Bounds.Height * 0.6 || velocityPxPerSec > 3200.0)
+        // 拖动滚动条或高速掠过时进入 2 核低开销 scrub 模式：边拖边批量出 96px 微缩略图，避免高回报率鼠标引发多核满载
+        var fastMove = fromScrollbarDrag || delta > Bounds.Height * 0.6 || velocityPxPerSec > 3200.0;
+        if (fastMove)
         {
             _lastFastScrollTick = now;
-            // 节流重置 CTS（每 40ms 最多一次），避免 1000Hz 鼠标高频创建/取消 CTS
-            if (now - _lastCtsResetTick >= 40)
-            {
-                _lastCtsResetTick = now;
-                ResetViewportCts();
-            }
+            _thumbs?.SetScrubMode(true);
         }
 
         _scrollTop = next;
         if (_lastPointerPos.HasValue) UpdateHover(_lastPointerPos.Value, redraw: false);
+
+        if (fastMove)
+        {
+            // 先即时同步滚动条滑块位置（1:1 跟手），再把整屏布局计算与缩略图调度合批到下一帧 VSync（500-1000Hz -> 屏幕刷新率）
+            if (ActiveLayoutWidth > 0 && Bounds.Height > 0)
+            {
+                var metrics = GridGeometry.ComputeMetrics(ActiveLayoutWidth, _cellSize);
+                var range = GridGeometry.ComputeVirtualRange(_totalCount, metrics, _scrollTop, Bounds.Height, overscanRows: 0);
+                var totalHeight = range.ContentHeight + (_totalCount > 0 ? BottomPadding : 0.0);
+                ScrollMetricsChanged?.Invoke(_scrollTop, Bounds.Height, totalHeight, revealScrollbar);
+            }
+
+            if (!_scrubFramePending)
+            {
+                var topLevel = TopLevel.GetTopLevel(this);
+                if (topLevel is not null)
+                {
+                    _scrubFramePending = true;
+                    topLevel.RequestAnimationFrame(_ =>
+                    {
+                        _scrubFramePending = false;
+                        RequestViewportDataAndRedraw(revealScrollbar: true);
+                    });
+                    return;
+                }
+            }
+            else
+            {
+                return;
+            }
+        }
+
         RequestViewportDataAndRedraw(revealScrollbar);
     }
 
-    /// <summary>拖动滚动条松手后立即触发当前屏高清升级，不等定时器超时</summary>
+    /// <summary>拖动滚动条松手后立即退出 2 核快拖模式并补齐整屏 384px 高清图</summary>
     public void NotifyScrollbarDragEnded()
     {
         _scrubSettleTimer.Stop();
+        _scrubPageDebounceTimer.Stop();
+        _pendingEnsureRange = null;
         _lastFastScrollTick = 0;
+        _thumbs?.SetScrubMode(false);
+        _thumbs?.AdvanceViewportGeneration();
         _lastPrefetchWindow = (-1, -1, -1, -1);
         RequestViewportDataAndRedraw(revealScrollbar: true);
     }
@@ -434,6 +502,7 @@ public sealed class VirtualPhotoGridControl : Control
 
     private void ResetViewportCts()
     {
+        _thumbs?.AdvanceViewportGeneration();
         var old = Interlocked.Exchange(ref _viewportCts, new CancellationTokenSource());
         // 异步取消旧视口任务，绝不在 UI 线程上同步执行数百个 CancellationToken 回调导致掉帧或卡顿
         _ = Task.Run(() =>
@@ -455,7 +524,17 @@ public sealed class VirtualPhotoGridControl : Control
         Dispatcher.UIThread.Post(() =>
         {
             Interlocked.Exchange(ref _redrawQueued, 0);
-            InvalidateVisual();
+            var now = Environment.TickCount64;
+            if (now - _lastThumbRedrawTick >= 16)
+            {
+                _thumbRedrawTimer.Stop();
+                _lastThumbRedrawTick = now;
+                InvalidateVisual();
+            }
+            else if (!_thumbRedrawTimer.IsEnabled)
+            {
+                _thumbRedrawTimer.Start();
+            }
         }, DispatcherPriority.Render);
     }
 
@@ -469,12 +548,13 @@ public sealed class VirtualPhotoGridControl : Control
             if (_thumbs is null) return;
             if (Environment.TickCount64 - _lastFastScrollTick < 120) return;
             var ct = _viewportCts.Token;
+            var gen = _thumbs.CurrentViewportGeneration;
             foreach (var p in missingHdVisible)
             {
                 var key = p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
                 if (!_thumbs.IsHdUnavailable(key))
                 {
-                    _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: true);
+                    _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: true, generation: gen);
                 }
             }
         }, DispatcherPriority.Background);
@@ -529,53 +609,80 @@ public sealed class VirtualPhotoGridControl : Control
                 _lastStartIndex = reqRange.StartIndex;
 
                 var isScrubbing = Environment.TickCount64 - _lastFastScrollTick < 120;
-                // 快拖期间仅拉取严格可见页，避免在 2 万张图里狂拉滚动条时堆积上百个屏幕外 SQLite OFFSET 查询
+                // 快拖期间仅拉取严格可见页并做 35ms 尾沿防抖，避免飞掠中间页触发大量 SQLite OFFSET 查询
                 var lookahead = isScrubbing ? 0 : 120;
                 var lookbehind = isScrubbing ? 0 : 48;
                 var baseStart = isScrubbing ? reqVisRange.StartIndex : reqRange.StartIndex;
                 var baseEnd = isScrubbing ? reqVisRange.EndIndex : reqRange.EndIndex;
                 var reqStart = Math.Max(0, baseStart - (_scrollDir < 0 ? lookahead : lookbehind));
                 var reqEnd = Math.Min(_totalCount, baseEnd + (_scrollDir > 0 ? lookahead : lookbehind));
-                _ensureRange?.Invoke(reqStart, reqEnd);
+
+                if (isScrubbing)
+                {
+                    _pendingEnsureRange = (reqStart, reqEnd);
+                    _scrubPageDebounceTimer.Stop();
+                    _scrubPageDebounceTimer.Start();
+                }
+                else
+                {
+                    _scrubPageDebounceTimer.Stop();
+                    _pendingEnsureRange = null;
+                    _ensureRange?.Invoke(reqStart, reqEnd);
+                }
 
                 if (_thumbs is not null && _getPhoto is not null)
                 {
-                    var ct = _viewportCts.Token;
                     if (isScrubbing)
                     {
                         _scrubSettleTimer.Stop();
                         _scrubSettleTimer.Start();
+                        _thumbs.SetScrubMode(true);
+                        // O(1) 换代丢弃上一帧过时微缩略图任务，并把当前屏已加载元数据的照片打包做单次 SQLite GetBatch（2 核低开销边拖边出图）
+                        var scrubGen = _thumbs.AdvanceViewportGeneration();
+                        _scrubKeyBuffer.Clear();
+                        for (var i = reqVisRange.StartIndex; i < reqVisRange.EndIndex; i++)
+                        {
+                            var p = _getPhoto(i);
+                            if (p is null) continue;
+                            _scrubKeyBuffer.Add(p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path));
+                        }
+                        if (_scrubKeyBuffer.Count > 0)
+                        {
+                            _thumbs.RequestMicroBatch(_scrubKeyBuffer, scrubGen);
+                        }
                     }
-
-                    var preCount = Math.Min(32, Math.Max(metrics.Cols * 2, 16));
-                    // 动态保证 HD LRU 足以容纳整个可见视口 + 上下缓冲 + 预取，绝不发生预取反噬淘汰可见卡片
-                    _thumbs.EnsureHdCacheForTiles((reqRange.EndIndex - reqRange.StartIndex) + preCount + metrics.Cols * 4);
-
-                    // 1. 屏幕内严格可见卡片：最高优先级立即加载并升级 384px 高清
-                    for (var i = reqVisRange.StartIndex; i < reqVisRange.EndIndex; i++)
+                    else
                     {
-                        var p = _getPhoto(i);
-                        if (p is null) continue;
-                        var key = p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
-                        _thumbs.RequestLoad(key, p.Path, loadHd: !isScrubbing, ct, highPriority: true);
-                    }
+                        _thumbs.SetScrubMode(false);
+                        var ct = _viewportCts.Token;
+                        var gen = _thumbs.CurrentViewportGeneration;
+                        var preCount = Math.Min(32, Math.Max(metrics.Cols * 2, 16));
+                        // 动态保证 HD LRU 足以容纳整个可见视口 + 上下缓冲 + 预取，绝不发生预取反噬淘汰可见卡片
+                        _thumbs.EnsureHdCacheForTiles((reqRange.EndIndex - reqRange.StartIndex) + preCount + metrics.Cols * 4);
 
-                    // 2. 视口外上下 2 行缓冲 + 滚动方向预取：低优先级后台解码，绝不阻塞首屏变清晰
-                    if (!isScrubbing)
-                    {
+                        // 1. 屏幕内严格可见卡片：最高优先级立即加载并升级 384px 高清
+                        for (var i = reqVisRange.StartIndex; i < reqVisRange.EndIndex; i++)
+                        {
+                            var p = _getPhoto(i);
+                            if (p is null) continue;
+                            var key = p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
+                            _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: true, generation: gen);
+                        }
+
+                        // 2. 视口外上下 2 行缓冲 + 滚动方向预取：低优先级后台解码，绝不阻塞首屏变清晰
                         for (var i = reqRange.StartIndex; i < reqVisRange.StartIndex; i++)
                         {
                             var p = _getPhoto(i);
                             if (p is null) continue;
                             var key = p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
-                            _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: false);
+                            _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: false, generation: gen);
                         }
                         for (var i = reqVisRange.EndIndex; i < reqRange.EndIndex; i++)
                         {
                             var p = _getPhoto(i);
                             if (p is null) continue;
                             var key = p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
-                            _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: false);
+                            _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: false, generation: gen);
                         }
 
                         if (_scrollDir > 0)
@@ -584,7 +691,7 @@ public sealed class VirtualPhotoGridControl : Control
                             for (var i = reqRange.EndIndex; i < end; i++)
                             {
                                 var p = _getPhoto(i);
-                                if (p?.ThumbPath is not null) _thumbs.RequestLoad(p.ThumbPath, null, loadHd: true, ct, highPriority: false);
+                                if (p?.ThumbPath is not null) _thumbs.RequestLoad(p.ThumbPath, null, loadHd: true, ct, highPriority: false, generation: gen);
                             }
                         }
                         else
@@ -593,7 +700,7 @@ public sealed class VirtualPhotoGridControl : Control
                             for (var i = reqRange.StartIndex - 1; i >= start; i--)
                             {
                                 var p = _getPhoto(i);
-                                if (p?.ThumbPath is not null) _thumbs.RequestLoad(p.ThumbPath, null, loadHd: true, ct, highPriority: false);
+                                if (p?.ThumbPath is not null) _thumbs.RequestLoad(p.ThumbPath, null, loadHd: true, ct, highPriority: false, generation: gen);
                             }
                         }
                     }
@@ -783,6 +890,54 @@ public sealed class VirtualPhotoGridControl : Control
             isScrubbing ? null : ScheduleVisibleHdHeal));
     }
 
+    private sealed class GridPaintSet
+    {
+        public SKColor BgApp { get; }
+        public SKPaint SeamPaint { get; }
+        public SKPaint TilePaint { get; }
+        public SKPaint TileSeamStroke { get; }
+        public SKPaint ImgPaint { get; }
+        public SKPaint MicroPaint { get; }
+        public SKPaint BadgeBgPaint { get; }
+        public SKPaint FavPaint { get; }
+        public SKPaint StarPaint { get; }
+        public SKPaint HoverRingPaint { get; }
+        public SKPaint BadgeTextPaint { get; }
+        public SKPaint WhiteTextPaint { get; }
+        public SKPaint SubTextPaint { get; }
+        public SKPaint EndPaint { get; }
+
+        public GridPaintSet(bool isDark)
+        {
+            BgApp = isDark ? new SKColor(0x0c, 0x0c, 0x0d) : new SKColor(0xf5, 0xf5, 0xf7);
+            var bgSeam = isDark ? new SKColor(0x1d, 0x1d, 0x1e) : new SKColor(0xe1, 0xe1, 0xe3);
+            var bgTile = isDark ? new SKColor(0x1a, 0x1a, 0x1c) : new SKColor(0xe4, 0xe4, 0xe8);
+            var textMuted = isDark ? new SKColor(255, 255, 255, 118) : new SKColor(0, 0, 0, 115);
+
+            SeamPaint = new SKPaint { Color = bgSeam, Style = SKPaintStyle.Fill };
+            TilePaint = new SKPaint { Color = bgTile, Style = SKPaintStyle.Fill };
+            TileSeamStroke = new SKPaint { Color = bgSeam, Style = SKPaintStyle.Stroke, StrokeWidth = (float)GridGeometry.GridGap };
+            ImgPaint = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.Medium };
+            MicroPaint = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.Low };
+            BadgeBgPaint = new SKPaint { Color = new SKColor(0, 0, 0, 125), IsAntialias = true };
+            FavPaint = new SKPaint { Color = new SKColor(0xff, 0x45, 0x3a), IsAntialias = true };
+            StarPaint = new SKPaint { Color = new SKColor(0xff, 0xd6, 0x0a), IsAntialias = true };
+            HoverRingPaint = new SKPaint
+            {
+                Color = isDark ? new SKColor(255, 255, 255, 64) : new SKColor(0, 0, 0, 64),
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = 1f
+            };
+            BadgeTextPaint = new SKPaint { Color = new SKColor(0xff, 0xd6, 0x0a), IsAntialias = true, TextSize = 11f, Typeface = BoldTypeface };
+            WhiteTextPaint = new SKPaint { Color = SKColors.White, IsAntialias = true, TextSize = 11f, Typeface = CaptionTypeface };
+            SubTextPaint = new SKPaint { Color = new SKColor(255, 255, 255, 195), IsAntialias = true, TextSize = 11f, Typeface = CaptionTypeface };
+            EndPaint = new SKPaint { Color = textMuted, IsAntialias = true, TextSize = 12f, Typeface = CaptionTypeface };
+        }
+    }
+
+    private static readonly GridPaintSet DarkPaints = new(isDark: true);
+    private static readonly GridPaintSet LightPaints = new(isDark: false);
+
     private sealed class GridDrawOp : ICustomDrawOperation
     {
         private readonly double _layoutWidth;
@@ -843,15 +998,11 @@ public sealed class VirtualPhotoGridControl : Control
             if (leaseFeature is null) return;
             using var lease = leaseFeature.Lease();
             var canvas = lease.SkCanvas;
-
-            var bgApp = _isDark ? new SKColor(0x0c, 0x0c, 0x0d) : new SKColor(0xf5, 0xf5, 0xf7);
-            var bgSeam = _isDark ? new SKColor(0x1d, 0x1d, 0x1e) : new SKColor(0xe1, 0xe1, 0xe3);
-            var bgTile = _isDark ? new SKColor(0x1a, 0x1a, 0x1c) : new SKColor(0xe4, 0xe4, 0xe8);
-            var textMuted = _isDark ? new SKColor(255, 255, 255, 118) : new SKColor(0, 0, 0, 115);
+            var paints = _isDark ? DarkPaints : LightPaints;
 
             canvas.Save();
             canvas.ClipRect(new SKRect(0, 0, (float)Bounds.Width, (float)Bounds.Height));
-            canvas.Clear(bgApp);
+            canvas.Clear(paints.BgApp);
 
             if (_totalCount <= 0 || _layoutWidth <= 0)
             {
@@ -870,57 +1021,22 @@ public sealed class VirtualPhotoGridControl : Control
                 var contentBottomY = (float)(range.ContentHeight - _scrollTop);
                 if (contentBottomY > 0)
                 {
-                    using var seamPaint = new SKPaint { Color = bgSeam, Style = SKPaintStyle.Fill };
-                    canvas.DrawRect(0, 0, (float)_layoutWidth, Math.Min((float)Bounds.Height, contentBottomY), seamPaint);
+                    canvas.DrawRect(0, 0, (float)_layoutWidth, Math.Min((float)Bounds.Height, contentBottomY), paints.SeamPaint);
                 }
             }
 
-            using var tilePaint = new SKPaint { Color = bgTile, Style = SKPaintStyle.Fill };
-            using var tileSeamStroke = new SKPaint
-            {
-                Color = bgSeam,
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = (float)GridGeometry.GridGap
-            };
-            using var imgPaint = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.Medium };
-            using var microPaint = new SKPaint { IsAntialias = true, FilterQuality = SKFilterQuality.Low };
-            using var badgeBgPaint = new SKPaint { Color = new SKColor(0, 0, 0, 125), IsAntialias = true };
-            using var favPaint = new SKPaint { Color = new SKColor(0xff, 0x45, 0x3a), IsAntialias = true };
-            using var starPaint = new SKPaint { Color = new SKColor(0xff, 0xd6, 0x0a), IsAntialias = true };
-            using var hoverRingPaint = new SKPaint
-            {
-                Color = _isDark ? new SKColor(255, 255, 255, 64) : new SKColor(0, 0, 0, 64),
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = 1f
-            };
-            using var badgeTextPaint = new SKPaint
-            {
-                Color = new SKColor(0xff, 0xd6, 0x0a),
-                IsAntialias = true,
-                TextSize = 11f,
-                Typeface = BoldTypeface
-            };
-            using var whiteTextPaint = new SKPaint
-            {
-                Color = SKColors.White,
-                IsAntialias = true,
-                TextSize = 11f,
-                Typeface = CaptionTypeface
-            };
-            using var subTextPaint = new SKPaint
-            {
-                Color = new SKColor(255, 255, 255, 195),
-                IsAntialias = true,
-                TextSize = 11f,
-                Typeface = CaptionTypeface
-            };
-            using var endPaint = new SKPaint
-            {
-                Color = textMuted,
-                IsAntialias = true,
-                TextSize = 12f,
-                Typeface = CaptionTypeface
-            };
+            var tilePaint = paints.TilePaint;
+            var tileSeamStroke = paints.TileSeamStroke;
+            var imgPaint = paints.ImgPaint;
+            var microPaint = paints.MicroPaint;
+            var badgeBgPaint = paints.BadgeBgPaint;
+            var favPaint = paints.FavPaint;
+            var starPaint = paints.StarPaint;
+            var hoverRingPaint = paints.HoverRingPaint;
+            var badgeTextPaint = paints.BadgeTextPaint;
+            var whiteTextPaint = paints.WhiteTextPaint;
+            var subTextPaint = paints.SubTextPaint;
+            var endPaint = paints.EndPaint;
 
             List<PhotoItem>? missingHdVisible = null;
             for (var i = range.StartIndex; i < range.EndIndex; i++)

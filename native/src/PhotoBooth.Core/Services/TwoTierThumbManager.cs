@@ -194,12 +194,19 @@ public sealed class TwoTierThumbManager : IDisposable
     private readonly Stack<WaitEntry> _urgentQueue = new();
     private readonly Queue<WaitEntry> _bgQueue = new();
 
-    // 两级优先解码通道：屏幕内可见卡片始终先于屏幕外预取卡片解码 HD
+    // 固定轻量化解码工作池：零逐图 Task.Run / CancellationTokenRegistration 分配；
+    // 快拖 scrub 模式自动压低至 2 核低开销边拖边出 96px 微缩略图，静止/松手立即恢复 4~8 核全速加载 384px 高清图
+    private const int ScrubDecodeWorkers = 2;
     private readonly object _decodeGate = new();
-    private readonly Queue<WaitEntry> _highDecodeQueue = new();
-    private readonly Queue<WaitEntry> _lowDecodeQueue = new();
+    private readonly Queue<MicroBatchJob> _scrubBatchQueue = new();
+    private readonly Queue<DecodeJob> _highDecodeQueue = new();
+    private readonly Queue<DecodeJob> _lowDecodeQueue = new();
+    private readonly SemaphoreSlim _decodeSignal = new(0);
     private readonly int _maxDecodeConcurrency = Math.Clamp(Environment.ProcessorCount / 2, 4, 8);
-    private int _activeDecoders;
+    private bool _workersStarted;
+    private volatile bool _disposed;
+    private volatile bool _scrubMode;
+    private long _viewportGeneration = 1;
 
     private int _maxConcurrency = 4;
     private int _activeWorkers;
@@ -207,9 +214,36 @@ public sealed class TwoTierThumbManager : IDisposable
     private volatile bool _migrationCancelRequested;
     private CancellationTokenSource? _backfillCts;
 
-    private sealed class LoadTicket(CancellationToken ct)
+    private sealed class LoadTicket(CancellationToken ct, long generation)
     {
         public CancellationToken Ct { get; } = ct;
+        public long Generation { get; } = generation;
+    }
+
+    private sealed class MicroBatchJob(List<string> keys, long generation)
+    {
+        public List<string> Keys { get; } = keys;
+        public long Generation { get; } = generation;
+    }
+
+    private sealed class DecodeJob(
+        string thumbKey,
+        string? originalPath,
+        bool loadHd,
+        bool highPriority,
+        CancellationToken ct,
+        long generation,
+        string dedupKey,
+        LoadTicket ticket)
+    {
+        public string ThumbKey { get; } = thumbKey;
+        public string? OriginalPath { get; } = originalPath;
+        public bool LoadHd { get; } = loadHd;
+        public bool HighPriority { get; } = highPriority;
+        public CancellationToken Ct { get; } = ct;
+        public long Generation { get; } = generation;
+        public string DedupKey { get; } = dedupKey;
+        public LoadTicket Ticket { get; } = ticket;
     }
 
     private sealed class WaitEntry
@@ -289,6 +323,84 @@ public sealed class TwoTierThumbManager : IDisposable
 
     public bool IsHdUnavailable(string thumbKey) => _missingHdKeys.ContainsKey(thumbKey);
 
+    public long CurrentViewportGeneration => Volatile.Read(ref _viewportGeneration);
+
+    /// <summary>O(1) 递增视口代次：瞬间丢弃队列中全部过时的旧视口解码任务，零对象分配与回调开销</summary>
+    public long AdvanceViewportGeneration()
+    {
+        var next = Interlocked.Increment(ref _viewportGeneration);
+        lock (_decodeGate)
+        {
+            _scrubBatchQueue.Clear();
+        }
+        return next;
+    }
+
+    /// <summary>切换快拖模式：快拖期限制为 2 核低开销边拖边解微缩略图；退出快拖立即唤醒全核极速补齐 HD</summary>
+    public void SetScrubMode(bool scrubbing)
+    {
+        var prev = _scrubMode;
+        _scrubMode = scrubbing;
+        if (prev && !scrubbing && !_disposed)
+        {
+            int pending;
+            lock (_decodeGate)
+            {
+                pending = _highDecodeQueue.Count + _lowDecodeQueue.Count;
+            }
+            if (pending > 0)
+            {
+                ReleaseDecodeSignals(Math.Min(pending, _maxDecodeConcurrency));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 快拖模式批量微缩略图通道：将整屏未命中的键拆成小批，交给最多 2 个固定工作线程做单次 SQLite GetBatch + 解码。
+    /// </summary>
+    public void RequestMicroBatch(IReadOnlyList<string> keys, long generation)
+    {
+        if (keys.Count == 0 || _migrating || _disposed) return;
+        if (generation != CurrentViewportGeneration) return;
+
+        // 先在内存 LRU 过滤已命中卡片，只把真正缺失的键入队
+        List<string>? missing = null;
+        for (var i = 0; i < keys.Count; i++)
+        {
+            var k = keys[i];
+            if (string.IsNullOrEmpty(k)) continue;
+            if (_hdMemCache.TryGet(k) is not null || _microMemCache.TryGet(k) is not null) continue;
+            (missing ??= new List<string>(keys.Count)).Add(k);
+        }
+        if (missing is null || missing.Count == 0) return;
+
+        EnsureDecodeWorkersStarted();
+
+        // 拆成每批 24 张，2 个核并行消化且中途一旦换代立刻中止，避免单批占用过久
+        const int batchSize = 24;
+        var addedBatches = 0;
+        lock (_decodeGate)
+        {
+            if (generation != CurrentViewportGeneration || _disposed) return;
+            // 丢弃旧代次的批处理请求
+            while (_scrubBatchQueue.Count > 0 && _scrubBatchQueue.Peek().Generation != generation)
+            {
+                _scrubBatchQueue.Dequeue();
+            }
+            for (var i = 0; i < missing.Count; i += batchSize)
+            {
+                var len = Math.Min(batchSize, missing.Count - i);
+                _scrubBatchQueue.Enqueue(new MicroBatchJob(missing.GetRange(i, len), generation));
+                addedBatches++;
+            }
+        }
+
+        if (addedBatches > 0)
+        {
+            ReleaseDecodeSignals(Math.Min(addedBatches, ScrubDecodeWorkers));
+        }
+    }
+
     public void SetDiskIoMode(string mode)
     {
         var ssdMax = Math.Clamp(Environment.ProcessorCount, 4, 8);
@@ -325,183 +437,281 @@ public sealed class TwoTierThumbManager : IDisposable
     /// 2. 屏幕外预取卡片（highPriority=false）走低优通道，不抢占首屏可见卡片解码带宽，且直接加载 HD 跳过无意义 micro 解码；
     /// 3. 若磁盘无缓存且传入原图路径，按 urgent LIFO 优先级按需重建并同时落盘两级缓存。
     /// </summary>
-    public void RequestLoad(string thumbKey, string? originalPath, bool loadHd, CancellationToken ct, bool highPriority = true)
+    public void RequestLoad(
+        string thumbKey,
+        string? originalPath,
+        bool loadHd,
+        CancellationToken ct,
+        bool highPriority = true,
+        long generation = 0)
     {
-        if (string.IsNullOrEmpty(thumbKey) || _migrating || ct.IsCancellationRequested) return;
+        if (string.IsNullOrEmpty(thumbKey) || _migrating || _disposed || ct.IsCancellationRequested) return;
+        if (generation > 0 && generation != CurrentViewportGeneration) return;
         if (loadHd && _hdMemCache.TryGet(thumbKey) is not null) return;
         if (!loadHd && (_hdMemCache.TryGet(thumbKey) is not null || _microMemCache.TryGet(thumbKey) is not null)) return;
 
         var dedupKey = loadHd ? "H:" + thumbKey : "M:" + thumbKey;
-        var ticket = new LoadTicket(ct);
+        var ticket = new LoadTicket(ct, generation);
         while (true)
         {
             if (_loadingKeys.TryAdd(dedupKey, ticket)) break;
             if (!_loadingKeys.TryGetValue(dedupKey, out var existing)) continue;
-            // 若旧任务已取消但尚未退出 finally，用新票据覆盖，防止新视口的高清请求被误吞
-            if (!existing.Ct.IsCancellationRequested) return;
+            var existingStale = existing.Ct.IsCancellationRequested ||
+                                (existing.Generation > 0 && existing.Generation != CurrentViewportGeneration);
+            if (!existingStale) return;
             if (_loadingKeys.TryUpdate(dedupKey, ticket, existing)) break;
         }
 
-        _ = Task.Run(async () =>
-        {
-            var gateEntered = false;
-            try
-            {
-                if (ct.IsCancellationRequested || _migrating) return;
-                gateEntered = await AcquireDecodeSlotAsync(highPriority, ct);
-                if (!gateEntered || ct.IsCancellationRequested || _migrating) return;
+        EnsureDecodeWorkersStarted();
 
-                // 1. 仅屏幕内可见卡片或快拖纯 micro 阶段才先解 96px 微缩略图；屏幕外 HD 预取直接读高清图省去 SQLite 锁竞争
-                var file = Path.Combine(ThumbsDir, thumbKey);
-                var hdFileExists = loadHd && File.Exists(file);
-                if ((highPriority || !hdFileExists) && _microMemCache.TryGet(thumbKey) is null)
-                {
-                    var microBytes = _microStore.Get(thumbKey);
-                    if (microBytes is { Length: > 0 } && !ct.IsCancellationRequested)
-                    {
-                        using var bmp = _decoder.DecodeBytes(microBytes);
-                        if (bmp is not null)
-                        {
-                            _microMemCache.Put(thumbKey, new SharedSkImage(bmp));
-                            ThumbnailReady?.Invoke(thumbKey);
-                        }
-                    }
-                }
-
-                if (!loadHd || ct.IsCancellationRequested || _migrating) return;
-
-                // 2. 加载 384px 高清缩略图文件
-                if (hdFileExists)
-                {
-                    var bytes = await File.ReadAllBytesAsync(file, ct);
-                    if (ct.IsCancellationRequested) return;
-                    using var bmp = _decoder.DecodeBytes(bytes);
-                    if (bmp is not null)
-                    {
-                        _hdMemCache.Put(thumbKey, new SharedSkImage(bmp));
-                        _missingHdKeys.TryRemove(thumbKey, out _);
-                        // 若 micro-thumbs.db 尚缺此键，顺手补写（零额外原图 IO）
-                        if (highPriority && _microMemCache.TryGet(thumbKey) is null)
-                        {
-                            var microJpg = _decoder.EncodeJpeg(bmp, MicroSize, MicroQuality);
-                            if (microJpg is { Length: > 0 }) _microStore.Put(thumbKey, microJpg);
-                        }
-                        ThumbnailReady?.Invoke(thumbKey);
-                        return;
-                    }
-                }
-
-                // 3. 磁盘缓存缺失：按需从原图生成（带 LIFO 并发限制）
-                if (!string.IsNullOrEmpty(originalPath) && File.Exists(originalPath))
-                {
-                    var res = await GenerateThumbAsync(originalPath, urgent: true, ct);
-                    if (res.ThumbPath is not null && !ct.IsCancellationRequested)
-                    {
-                        var regenerated = Path.Combine(ThumbsDir, res.ThumbPath);
-                        if (File.Exists(regenerated))
-                        {
-                            var bytes = await File.ReadAllBytesAsync(regenerated, ct);
-                            using var bmp = _decoder.DecodeBytes(bytes);
-                            if (bmp is not null)
-                            {
-                                _hdMemCache.Put(thumbKey, new SharedSkImage(bmp));
-                                _missingHdKeys.TryRemove(thumbKey, out _);
-                                ThumbnailReady?.Invoke(thumbKey);
-                                return;
-                            }
-                        }
-                    }
-                }
-
-                if (!ct.IsCancellationRequested && !string.IsNullOrEmpty(originalPath))
-                {
-                    _missingHdKeys.TryAdd(thumbKey, 0);
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch
-            {
-                // 单张加载失败忽略
-            }
-            finally
-            {
-                if (gateEntered) ReleaseDecodeSlot();
-                _loadingKeys.TryRemove(new KeyValuePair<string, LoadTicket>(dedupKey, ticket));
-            }
-        });
-    }
-
-    private Task<bool> AcquireDecodeSlotAsync(bool highPriority, CancellationToken ct)
-    {
-        if (ct.IsCancellationRequested) return Task.FromResult(false);
-        WaitEntry entry;
+        var job = new DecodeJob(thumbKey, originalPath, loadHd, highPriority, ct, generation, dedupKey, ticket);
         lock (_decodeGate)
         {
-            if (_activeDecoders < _maxDecodeConcurrency)
+            if (_disposed)
             {
-                _activeDecoders++;
-                return Task.FromResult(true);
+                _loadingKeys.TryRemove(new KeyValuePair<string, LoadTicket>(dedupKey, ticket));
+                return;
             }
-
-            entry = new WaitEntry();
-            if (highPriority) _highDecodeQueue.Enqueue(entry);
-            else _lowDecodeQueue.Enqueue(entry);
+            if (highPriority) _highDecodeQueue.Enqueue(job);
+            else _lowDecodeQueue.Enqueue(job);
         }
 
-        // 在锁外注册 CancellationToken，彻底杜绝 Cancel() 与 ReleaseDecodeSlot() 之间的锁序死锁
-        if (ct.CanBeCanceled)
-        {
-            var reg = ct.Register(static state =>
-            {
-                var (gate, e) = ((object, WaitEntry))state!;
-                lock (gate)
-                {
-                    if (e.Granted || e.Canceled) return;
-                    e.Canceled = true;
-                }
-                e.Tcs.TrySetResult(false);
-            }, (_decodeGate, entry));
+        ReleaseDecodeSignals(1);
+    }
 
-            bool alreadyDone;
+    private void EnsureDecodeWorkersStarted()
+    {
+        if (_workersStarted) return;
+        lock (_decodeGate)
+        {
+            if (_workersStarted || _disposed) return;
+            _workersStarted = true;
+            for (var id = 0; id < _maxDecodeConcurrency; id++)
+            {
+                var workerId = id;
+                _ = Task.Run(() => DecodeWorkerLoopAsync(workerId));
+            }
+        }
+    }
+
+    private void ReleaseDecodeSignals(int count)
+    {
+        if (count <= 0 || _disposed) return;
+        try { _decodeSignal.Release(count); } catch (ObjectDisposedException) { }
+    }
+
+    private async Task DecodeWorkerLoopAsync(int workerId)
+    {
+        while (!_disposed)
+        {
+            MicroBatchJob? batchJob = null;
+            DecodeJob? singleJob = null;
+
             lock (_decodeGate)
             {
-                alreadyDone = entry.Granted || entry.Canceled;
-                if (!alreadyDone) entry.Reg = reg;
+                if (_disposed) return;
+                var curGen = CurrentViewportGeneration;
+
+                // 快拖模式下仅允许前 2 个工作线程参与解码，把 CPU 占用牢牢压低
+                if (!_scrubMode || workerId < ScrubDecodeWorkers)
+                {
+                    while (_scrubBatchQueue.Count > 0)
+                    {
+                        var cand = _scrubBatchQueue.Dequeue();
+                        if (cand.Generation == curGen) { batchJob = cand; break; }
+                    }
+
+                    if (batchJob is null)
+                    {
+                        while (_highDecodeQueue.Count > 0)
+                        {
+                            var cand = _highDecodeQueue.Dequeue();
+                            if (IsJobStale(cand, curGen))
+                            {
+                                _loadingKeys.TryRemove(new KeyValuePair<string, LoadTicket>(cand.DedupKey, cand.Ticket));
+                                continue;
+                            }
+                            singleJob = cand;
+                            break;
+                        }
+                    }
+
+                    if (batchJob is null && singleJob is null && !_scrubMode)
+                    {
+                        while (_lowDecodeQueue.Count > 0)
+                        {
+                            var cand = _lowDecodeQueue.Dequeue();
+                            if (IsJobStale(cand, curGen))
+                            {
+                                _loadingKeys.TryRemove(new KeyValuePair<string, LoadTicket>(cand.DedupKey, cand.Ticket));
+                                continue;
+                            }
+                            singleJob = cand;
+                            break;
+                        }
+                    }
+                }
             }
-            if (alreadyDone) reg.Unregister();
+
+            if (batchJob is not null)
+            {
+                ProcessMicroBatchJob(batchJob);
+                continue;
+            }
+
+            if (singleJob is not null)
+            {
+                await ProcessDecodeJobAsync(singleJob);
+                continue;
+            }
+
+            try
+            {
+                await _decodeSignal.WaitAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
         }
-        return entry.Tcs.Task;
     }
 
-    private void ReleaseDecodeSlot()
+    private bool IsJobStale(DecodeJob job, long curGen) =>
+        _migrating || _disposed || job.Ct.IsCancellationRequested || (job.Generation > 0 && job.Generation != curGen);
+
+    private void ProcessMicroBatchJob(MicroBatchJob job)
     {
-        List<WaitEntry>? woken = null;
-        lock (_decodeGate)
+        try
         {
-            _activeDecoders--;
-            while (_activeDecoders < _maxDecodeConcurrency)
+            if (_migrating || _disposed || job.Generation != CurrentViewportGeneration) return;
+
+            var toFetch = new List<string>(job.Keys.Count);
+            foreach (var k in job.Keys)
             {
-                WaitEntry? next = null;
-                while (_highDecodeQueue.Count > 0)
+                if (_hdMemCache.TryGet(k) is null && _microMemCache.TryGet(k) is null)
                 {
-                    var cand = _highDecodeQueue.Dequeue();
-                    if (!cand.Canceled) { next = cand; break; }
+                    toFetch.Add(k);
                 }
-                while (next is null && _lowDecodeQueue.Count > 0)
+            }
+            if (toFetch.Count == 0) return;
+
+            var blobs = _microStore.GetBatch(toFetch);
+            if (blobs.Count == 0 || job.Generation != CurrentViewportGeneration) return;
+
+            var decodedInChunk = 0;
+            string? lastKey = null;
+            foreach (var kv in blobs)
+            {
+                if (_migrating || _disposed || job.Generation != CurrentViewportGeneration) break;
+                if (_hdMemCache.TryGet(kv.Key) is not null || _microMemCache.TryGet(kv.Key) is not null) continue;
+                using var bmp = _decoder.DecodeBytes(kv.Value);
+                if (bmp is null) continue;
+                _microMemCache.Put(kv.Key, new SharedSkImage(bmp));
+                lastKey = kv.Key;
+                decodedInChunk++;
+                if (decodedInChunk >= 12)
                 {
-                    var cand = _lowDecodeQueue.Dequeue();
-                    if (!cand.Canceled) { next = cand; break; }
+                    decodedInChunk = 0;
+                    ThumbnailReady?.Invoke(lastKey);
                 }
-                if (next is null) break;
-                next.Granted = true;
-                _activeDecoders++;
-                (woken ??= []).Add(next);
+            }
+            if (decodedInChunk > 0 && lastKey is not null)
+            {
+                ThumbnailReady?.Invoke(lastKey);
             }
         }
-        // 在锁外非阻塞解绑 Reg 并唤醒等待者，绝对不会因 Dispose() 等待回调而与 UI 线程死锁
-        CompleteWokenEntries(woken);
+        catch
+        {
+            // 批量微缩略图单批异常忽略
+        }
+    }
+
+    private async Task ProcessDecodeJobAsync(DecodeJob job)
+    {
+        var thumbKey = job.ThumbKey;
+        var ct = job.Ct;
+        try
+        {
+            if (IsJobStale(job, CurrentViewportGeneration)) return;
+
+            // 1. 仅屏幕内可见卡片或快拖纯 micro 阶段才先解 96px 微缩略图；屏幕外 HD 预取直接读高清图省去 SQLite 锁竞争
+            var file = Path.Combine(ThumbsDir, thumbKey);
+            var hdFileExists = job.LoadHd && File.Exists(file);
+            if ((job.HighPriority || !hdFileExists) && _microMemCache.TryGet(thumbKey) is null)
+            {
+                var microBytes = _microStore.Get(thumbKey);
+                if (microBytes is { Length: > 0 } && !IsJobStale(job, CurrentViewportGeneration))
+                {
+                    using var bmp = _decoder.DecodeBytes(microBytes);
+                    if (bmp is not null)
+                    {
+                        _microMemCache.Put(thumbKey, new SharedSkImage(bmp));
+                        ThumbnailReady?.Invoke(thumbKey);
+                    }
+                }
+            }
+
+            if (!job.LoadHd || IsJobStale(job, CurrentViewportGeneration)) return;
+
+            // 2. 加载 384px 高清缩略图文件
+            if (hdFileExists)
+            {
+                var bytes = await File.ReadAllBytesAsync(file, ct);
+                if (IsJobStale(job, CurrentViewportGeneration)) return;
+                using var bmp = _decoder.DecodeBytes(bytes);
+                if (bmp is not null)
+                {
+                    _hdMemCache.Put(thumbKey, new SharedSkImage(bmp));
+                    _missingHdKeys.TryRemove(thumbKey, out _);
+                    // 若 micro-thumbs.db 尚缺此键，顺手补写（零额外原图 IO）
+                    if (job.HighPriority && _microMemCache.TryGet(thumbKey) is null)
+                    {
+                        var microJpg = _decoder.EncodeJpeg(bmp, MicroSize, MicroQuality);
+                        if (microJpg is { Length: > 0 }) _microStore.Put(thumbKey, microJpg);
+                    }
+                    ThumbnailReady?.Invoke(thumbKey);
+                    return;
+                }
+            }
+
+            // 3. 磁盘缓存缺失：按需从原图生成（带 LIFO 并发限制）
+            if (!string.IsNullOrEmpty(job.OriginalPath) && File.Exists(job.OriginalPath))
+            {
+                var res = await GenerateThumbAsync(job.OriginalPath, urgent: true, ct);
+                if (res.ThumbPath is not null && !IsJobStale(job, CurrentViewportGeneration))
+                {
+                    var regenerated = Path.Combine(ThumbsDir, res.ThumbPath);
+                    if (File.Exists(regenerated))
+                    {
+                        var bytes = await File.ReadAllBytesAsync(regenerated, ct);
+                        using var bmp = _decoder.DecodeBytes(bytes);
+                        if (bmp is not null)
+                        {
+                            _hdMemCache.Put(thumbKey, new SharedSkImage(bmp));
+                            _missingHdKeys.TryRemove(thumbKey, out _);
+                            ThumbnailReady?.Invoke(thumbKey);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if (!IsJobStale(job, CurrentViewportGeneration) && !string.IsNullOrEmpty(job.OriginalPath))
+            {
+                _missingHdKeys.TryAdd(thumbKey, 0);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+            // 单张加载失败忽略
+        }
+        finally
+        {
+            _loadingKeys.TryRemove(new KeyValuePair<string, LoadTicket>(job.DedupKey, job.Ticket));
+        }
     }
 
     private static void CompleteWokenEntries(List<WaitEntry>? woken)
@@ -1048,7 +1258,16 @@ public sealed class TwoTierThumbManager : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         StopBackfill();
+        lock (_decodeGate)
+        {
+            _scrubBatchQueue.Clear();
+            _highDecodeQueue.Clear();
+            _lowDecodeQueue.Clear();
+        }
+        try { _decodeSignal.Release(_maxDecodeConcurrency + 2); } catch { }
+        _decodeSignal.Dispose();
         _microMemCache.Dispose();
         _hdMemCache.Dispose();
         _microStore.Dispose();

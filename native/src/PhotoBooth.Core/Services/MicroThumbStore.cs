@@ -86,6 +86,41 @@ public sealed class MicroThumbStore : IDisposable
         }
     }
 
+    /// <summary>单次加锁批量读取多张 96px 微缩略图，快拖滚动条时把 SQLite 锁竞争降低两个数量级</summary>
+    public Dictionary<string, byte[]> GetBatch(IReadOnlyList<string> keys)
+    {
+        var result = new Dictionary<string, byte[]>(keys.Count, StringComparer.Ordinal);
+        if (keys.Count == 0) return result;
+        lock (_gate)
+        {
+            if (_conn is null) return result;
+            const int chunkSize = 180;
+            for (var offset = 0; offset < keys.Count; offset += chunkSize)
+            {
+                var count = Math.Min(chunkSize, keys.Count - offset);
+                using var cmd = _conn.CreateCommand();
+                var paramNames = new string[count];
+                for (var i = 0; i < count; i++)
+                {
+                    var name = "$k" + i;
+                    paramNames[i] = name;
+                    cmd.Parameters.AddWithValue(name, keys[offset + i]);
+                }
+                cmd.CommandText = $"SELECT key, data FROM micro_thumbs WHERE key IN ({string.Join(',', paramNames)})";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    var k = reader.GetString(0);
+                    if (reader.GetValue(1) is byte[] data && data.Length > 0)
+                    {
+                        result[k] = data;
+                    }
+                }
+            }
+            return result;
+        }
+    }
+
     public HashSet<string> GetAllKeys()
     {
         lock (_gate)

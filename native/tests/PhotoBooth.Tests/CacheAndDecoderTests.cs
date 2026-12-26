@@ -280,4 +280,86 @@ public sealed class CacheAndDecoderTests : IDisposable
         }
         Assert.True(mgr.TryGetMemoryImage("s_000.jpg").IsHd);
     }
+
+    [Fact]
+    public void MicroThumbStore_GetBatch_ReadsChunkedKeysAccurately()
+    {
+        var dir = CreateTempDir("pb-micro-batch-");
+        using var store = new MicroThumbStore();
+        store.Open(dir);
+
+        var items = new List<(string Key, byte[] Data)>(220);
+        for (var i = 0; i < 220; i++)
+        {
+            items.Add(($"k_{i:D3}.jpg", new byte[] { (byte)(i % 251), 1, 2, 3 }));
+        }
+        store.PutBatch(items);
+
+        var queryKeys = items.Select(x => x.Key).Append("missing.jpg").ToList();
+        var result = store.GetBatch(queryKeys);
+        Assert.Equal(220, result.Count);
+        Assert.False(result.ContainsKey("missing.jpg"));
+        Assert.Equal((byte)(199 % 251), result["k_199.jpg"][0]);
+    }
+
+    [Fact]
+    public async Task TwoTierThumbManager_ScrubMicroBatch_StreamsMicroAndUpgradesToHd()
+    {
+        var cacheDir = CreateTempDir("pb-scrub-batch-");
+        var albumDir = CreateTempDir("pb-scrub-album-");
+        var decoder = new WicImageDecoder();
+        using var mgr = new TwoTierThumbManager(decoder);
+        mgr.InitWithFallback("", cacheDir);
+
+        var keys = new List<string>();
+        for (var i = 0; i < 30; i++)
+        {
+            var photo = Path.Combine(albumDir, $"p_{i:D2}.jpg");
+            WriteTestJpeg(photo, 400, 300);
+            var genRes = await mgr.GenerateThumbAsync(photo, urgent: true);
+            Assert.NotNull(genRes.ThumbPath);
+            keys.Add(genRes.ThumbPath!);
+        }
+
+        // 清空内存缓存模拟冷启动快拖
+        mgr.Initialize(cacheDir);
+        mgr.SetScrubMode(true);
+
+        var batchReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mgr.ThumbnailReady += _ =>
+        {
+            if (keys.All(k => mgr.TryGetMemoryImage(k).Image is not null))
+            {
+                batchReady.TrySetResult(true);
+            }
+        };
+
+        // 先发起一个旧代次再立刻换代，验证旧代次被 O(1) 丢弃、新代次全部出 96px 微缩略图
+        var staleGen = mgr.AdvanceViewportGeneration();
+        mgr.RequestMicroBatch(keys, staleGen);
+        var activeGen = mgr.AdvanceViewportGeneration();
+        mgr.RequestMicroBatch(keys, activeGen);
+
+        var okMicro = await Task.WhenAny(batchReady.Task, Task.Delay(5000));
+        Assert.Same(batchReady.Task, okMicro);
+        Assert.All(keys, k =>
+        {
+            var (img, isHd) = mgr.TryGetMemoryImage(k);
+            Assert.NotNull(img);
+            Assert.False(isHd);
+        });
+
+        // 退出快拖模式后升级到 384px 高清图
+        mgr.SetScrubMode(false);
+        var hdReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mgr.ThumbnailReady += _ =>
+        {
+            if (mgr.TryGetMemoryImage(keys[0]).IsHd) hdReady.TrySetResult(true);
+        };
+        using var cts = new CancellationTokenSource();
+        mgr.RequestLoad(keys[0], null, loadHd: true, cts.Token, highPriority: true, generation: activeGen);
+        var okHd = await Task.WhenAny(hdReady.Task, Task.Delay(5000));
+        Assert.Same(hdReady.Task, okHd);
+        Assert.True(mgr.TryGetMemoryImage(keys[0]).IsHd);
+    }
 }
