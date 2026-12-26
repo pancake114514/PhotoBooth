@@ -42,8 +42,7 @@ public sealed class AppServices : IDisposable
             Thumbs.SetDiskIoMode(s.DiskIoMode);
         };
 
-        // 后台低优先级从现有 thumbs/*.jpg 极速回填 96px 单文件微缩略图包，并预热/构建 64px RGB565 纹理图集（atlas.db）
-        Thumbs.StartBackfillMicroThumbs();
+        // 后台低优先级预热已有 64px RGB565 纹理图集（atlas.db）并增量补建新照片图集页
         Thumbs.StartAtlasWarmupAndBuild(() => Repo.ListOrderedThumbKeys());
     }
 

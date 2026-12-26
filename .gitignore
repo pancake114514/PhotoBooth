@@ -1,26 +1,3 @@
-node_modules
-dist
-out
-.DS_Store
-.eslintcache
-*.log*
-
-# IDE
-.idea/
-
-# Reasonix 本地会话/任务状态
-.reasonix/
-reasonix.toml
-
-# SQLite / 本地数据
-*.db
-*.db-journal
-*.db-wal
-*.db-shm
-
-# 本地设计预览
-design-preview/
-
 # .NET / Visual Studio
 native/**/bin/
 native/**/obj/
@@ -28,3 +5,19 @@ native/publish/
 native/dist/
 .vs/
 *.user
+
+# SQLite / 本地数据
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# IDE & OS
+.idea/
+.DS_Store
+*.log*
+
+# Legacy Node artifacts (when switching branches)
+node_modules/
+dist/
+out/

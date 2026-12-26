@@ -1,0 +1,2 @@
+{"sequence":1,"timestamp":"2026-08-10T19:09:11.2052653+08:00","event_type":"state_change","task_id":"20260810-110507.040856200-session--bash-2","session_id":"20260810-110507.040856200-session","state":"running","runtime_state":"alive"}
+{"sequence":2,"timestamp":"2026-08-10T19:10:16.0025892+08:00","event_type":"state_change","task_id":"20260810-110507.040856200-session--bash-2","session_id":"20260810-110507.040856200-session","state":"failed","runtime_state":"exited","error_code":"job_failed"}

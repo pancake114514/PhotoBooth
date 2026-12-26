@@ -1,0 +1,2 @@
+{"sequence":1,"timestamp":"2026-08-10T23:48:33.639019+08:00","event_type":"state_change","task_id":"20260810-114755.404324500-deepseek-deepseek-v4-flash--bash-4","session_id":"20260810-114755.404324500-deepseek-deepseek-v4-flash","state":"running","runtime_state":"alive"}
+{"sequence":2,"timestamp":"2026-08-11T00:35:21.9620742+08:00","event_type":"state_change","task_id":"20260810-114755.404324500-deepseek-deepseek-v4-flash--bash-4","session_id":"20260810-114755.404324500-deepseek-deepseek-v4-flash","state":"failed","runtime_state":"exited","error_code":"job_failed"}

@@ -84,8 +84,8 @@ public sealed record ScanProgress(
 public sealed record StorageStats(
     long ThumbsBytes,
     int ThumbsCount,
-    long MicroThumbsBytes,
-    int MicroThumbsCount,
+    long AtlasBytes,
+    int AtlasCount,
     long PreviewsBytes,
     int PreviewsCount,
     long DbBytes,

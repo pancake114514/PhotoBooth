@@ -51,7 +51,7 @@ public sealed class CacheAndDecoderTests : IDisposable
         using var mgr = new TwoTierThumbManager(decoder);
         mgr.InitWithFallback("", oldCache);
 
-        // 生成 384px 缩略图 + 96px 微缩略图包
+        // 生成 384px 缩略图
         var gen = await mgr.GenerateThumbAsync(photoPath, urgent: true);
         Assert.NotNull(gen.ThumbPath);
         Assert.Equal(1200, gen.Width);
@@ -60,14 +60,13 @@ public sealed class CacheAndDecoderTests : IDisposable
 
         var statsBefore = mgr.GetStorageStats(Path.Combine(oldCache, "photobooth.db"));
         Assert.Equal(1, statsBefore.ThumbsCount);
-        Assert.Equal(1, statsBefore.MicroThumbsCount);
 
         // 目标校验：拒绝相册内路径与重复路径
         Assert.False(TwoTierThumbManager.ValidateCacheTargetDir(oldCache, oldCache, [albumDir]).Ok);
         Assert.False(TwoTierThumbManager.ValidateCacheTargetDir(Path.Combine(albumDir, "c"), oldCache, [albumDir]).Ok);
         Assert.True(TwoTierThumbManager.ValidateCacheTargetDir(newCache, oldCache, [albumDir]).Ok);
 
-        // 完整迁移到新目录（含 micro-thumbs.db）
+        // 完整迁移到新目录（含 atlas.db）
         var unrelated = Path.Combine(oldCache, "user-note.txt");
         File.WriteAllText(unrelated, "keep");
         var phases = new List<string>();
@@ -84,7 +83,6 @@ public sealed class CacheAndDecoderTests : IDisposable
 
         var statsAfter = mgr.GetStorageStats(Path.Combine(oldCache, "photobooth.db"));
         Assert.Equal(1, statsAfter.ThumbsCount);
-        Assert.Equal(1, statsAfter.MicroThumbsCount);
     }
 
     [Fact]
@@ -279,27 +277,6 @@ public sealed class CacheAndDecoderTests : IDisposable
             Assert.Same(finalReady.Task, ok);
         }
         Assert.True(mgr.TryGetMemoryImage("s_000.jpg").IsHd);
-    }
-
-    [Fact]
-    public void MicroThumbStore_GetBatch_ReadsChunkedKeysAccurately()
-    {
-        var dir = CreateTempDir("pb-micro-batch-");
-        using var store = new MicroThumbStore();
-        store.Open(dir);
-
-        var items = new List<(string Key, byte[] Data)>(220);
-        for (var i = 0; i < 220; i++)
-        {
-            items.Add(($"k_{i:D3}.jpg", new byte[] { (byte)(i % 251), 1, 2, 3 }));
-        }
-        store.PutBatch(items);
-
-        var queryKeys = items.Select(x => x.Key).Append("missing.jpg").ToList();
-        var result = store.GetBatch(queryKeys);
-        Assert.Equal(220, result.Count);
-        Assert.False(result.ContainsKey("missing.jpg"));
-        Assert.Equal((byte)(199 % 251), result["k_199.jpg"][0]);
     }
 
     [Fact]

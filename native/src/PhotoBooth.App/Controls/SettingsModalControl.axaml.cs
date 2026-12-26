@@ -176,11 +176,11 @@ public sealed partial class SettingsModalControl : UserControl
 
         ThumbsStatsText.Text =
             $"384px 高清：{stats.ThumbsCount} 张（{TwoTierThumbManager.FormatBytes(stats.ThumbsBytes)}） · " +
-            $"96px 微缩略图包：{stats.MicroThumbsCount} 张（{TwoTierThumbManager.FormatBytes(stats.MicroThumbsBytes)}）";
+            $"64px 纹理图集：{stats.AtlasCount} 张（{TwoTierThumbManager.FormatBytes(stats.AtlasBytes)}）";
         PreviewsStatsText.Text = $"{stats.PreviewsCount} 张 · {TwoTierThumbManager.FormatBytes(stats.PreviewsBytes)}";
         DbStatsText.Text = $"{TwoTierThumbManager.FormatBytes(stats.DbBytes)}（含评分、收藏与 EXIF 索引）";
 
-        ClearThumbsBtn.IsEnabled = !_busy && (stats.ThumbsCount > 0 || stats.MicroThumbsCount > 0);
+        ClearThumbsBtn.IsEnabled = !_busy && (stats.ThumbsCount > 0 || stats.AtlasCount > 0);
         ClearPreviewsBtn.IsEnabled = !_busy && stats.PreviewsCount > 0;
     }
 
@@ -356,7 +356,7 @@ public sealed partial class SettingsModalControl : UserControl
         try
         {
             await Task.Run(() => _services.Thumbs.ClearThumbs());
-            ShowStorageMsg("已清空缩略图与微缩略图缓存，浏览时将按需重建", isError: false);
+            ShowStorageMsg("已清空缩略图与纹理图集缓存，浏览时将按需重建", isError: false);
         }
         finally
         {
