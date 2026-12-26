@@ -30,7 +30,7 @@ public sealed class SharedSkImage : IDisposable
     {
         Width = bitmap.Width;
         Height = bitmap.Height;
-        EstimatedBytes = (long)bitmap.Width * bitmap.Height * 4L;
+        EstimatedBytes = bitmap.ByteCount > 0 ? bitmap.ByteCount : (long)bitmap.Width * bitmap.Height * 4L;
         _image = SKImage.FromBitmap(bitmap);
     }
 
@@ -185,19 +185,22 @@ public sealed class TwoTierThumbManager : IDisposable
 
     private readonly IImageDecoder _decoder;
     private readonly MicroThumbStore _microStore = new();
+    private readonly ThumbAtlasStore _atlasStore = new();
     private readonly SkImageLruCache _microMemCache = new(48L * 1024 * 1024);
     private readonly SkImageLruCache _hdMemCache = new(384L * 1024 * 1024);
     private readonly ConcurrentDictionary<string, Task<ThumbGenResult>> _genTasks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, LoadTicket> _loadingKeys = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _missingHdKeys = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<int, byte> _loadingAtlasPages = new();
     private readonly object _slotGate = new();
     private readonly Stack<WaitEntry> _urgentQueue = new();
     private readonly Queue<WaitEntry> _bgQueue = new();
 
     // 固定轻量化解码工作池：零逐图 Task.Run / CancellationTokenRegistration 分配；
-    // 快拖 scrub 模式自动压低至 2 核低开销边拖边出 96px 微缩略图，静止/松手立即恢复 4~8 核全速加载 384px 高清图
+    // 快拖 scrub 模式自动压低至 2 核低开销边拖边出图集/微缩略图，静止/松手立即恢复 4~8 核全速加载 384px 高清图
     private const int ScrubDecodeWorkers = 2;
     private readonly object _decodeGate = new();
+    private readonly Queue<int> _atlasPageQueue = new();
     private readonly Queue<MicroBatchJob> _scrubBatchQueue = new();
     private readonly Queue<DecodeJob> _highDecodeQueue = new();
     private readonly Queue<DecodeJob> _lowDecodeQueue = new();
@@ -213,6 +216,8 @@ public sealed class TwoTierThumbManager : IDisposable
     private volatile bool _migrating;
     private volatile bool _migrationCancelRequested;
     private CancellationTokenSource? _backfillCts;
+    private CancellationTokenSource? _atlasCts;
+    private Func<IReadOnlyList<string>>? _orderedKeyProvider;
 
     private sealed class LoadTicket(CancellationToken ct, long generation)
     {
@@ -294,12 +299,14 @@ public sealed class TwoTierThumbManager : IDisposable
     public void Initialize(string baseDir)
     {
         StopBackfill();
+        StopAtlasTasks();
         var resolved = Path.GetFullPath(baseDir);
         var nextThumbs = Path.Combine(resolved, "thumbs");
         var nextPreviews = Path.Combine(resolved, "previews");
         Directory.CreateDirectory(nextThumbs);
         Directory.CreateDirectory(nextPreviews);
         _microStore.Open(resolved);
+        _atlasStore.Open(resolved);
 
         CacheBaseDir = resolved;
         ThumbsDir = nextThumbs;
@@ -309,6 +316,7 @@ public sealed class TwoTierThumbManager : IDisposable
         _microMemCache.Clear();
         _hdMemCache.Clear();
         _missingHdKeys.Clear();
+        _loadingAtlasPages.Clear();
     }
 
     /// <summary>确保 HD LRU 足以容纳当前视口及周边缓冲卡片（单张 384×512 约 0.78MB，上限 768MB），防止预取反噬可见区</summary>
@@ -356,23 +364,41 @@ public sealed class TwoTierThumbManager : IDisposable
     }
 
     /// <summary>
-    /// 快拖模式批量微缩略图通道：将整屏未命中的键拆成小批，交给最多 2 个固定工作线程做单次 SQLite GetBatch + 解码。
+    /// 快拖模式批量微缩略图通道：
+    /// - 若键已在图集（atlas.db）中：常驻内存直接 0 开销命中，未在内存的仅触发 1 次整页图集解码（1 次解 256 张）；
+    /// - 尚未编入图集的新照片才回退到 micro-thumbs.db 单次 GetBatch（最多 2 核低开销）。
     /// </summary>
     public void RequestMicroBatch(IReadOnlyList<string> keys, long generation)
     {
         if (keys.Count == 0 || _migrating || _disposed) return;
         if (generation != CurrentViewportGeneration) return;
 
-        // 先在内存 LRU 过滤已命中卡片，只把真正缺失的键入队
-        List<string>? missing = null;
+        List<string>? missingMicro = null;
+        HashSet<int>? missingAtlasPages = null;
         for (var i = 0; i < keys.Count; i++)
         {
             var k = keys[i];
             if (string.IsNullOrEmpty(k)) continue;
-            if (_hdMemCache.TryGet(k) is not null || _microMemCache.TryGet(k) is not null) continue;
-            (missing ??= new List<string>(keys.Count)).Add(k);
+            if (_hdMemCache.TryGet(k) is not null) continue;
+
+            var (atlasImg, _, missingPageId) = _atlasStore.TryGetTile(k);
+            if (atlasImg is not null) continue;
+            if (missingPageId >= 0)
+            {
+                (missingAtlasPages ??= []).Add(missingPageId);
+                continue;
+            }
+
+            if (_microMemCache.TryGet(k) is not null) continue;
+            (missingMicro ??= new List<string>(keys.Count)).Add(k);
         }
-        if (missing is null || missing.Count == 0) return;
+
+        if (missingAtlasPages is not null)
+        {
+            foreach (var pid in missingAtlasPages) RequestAtlasPage(pid);
+        }
+
+        if (missingMicro is null || missingMicro.Count == 0) return;
 
         EnsureDecodeWorkersStarted();
 
@@ -387,10 +413,10 @@ public sealed class TwoTierThumbManager : IDisposable
             {
                 _scrubBatchQueue.Dequeue();
             }
-            for (var i = 0; i < missing.Count; i += batchSize)
+            for (var i = 0; i < missingMicro.Count; i += batchSize)
             {
-                var len = Math.Min(batchSize, missing.Count - i);
-                _scrubBatchQueue.Enqueue(new MicroBatchJob(missing.GetRange(i, len), generation));
+                var len = Math.Min(batchSize, missingMicro.Count - i);
+                _scrubBatchQueue.Enqueue(new MicroBatchJob(missingMicro.GetRange(i, len), generation));
                 addedBatches++;
             }
         }
@@ -429,6 +455,48 @@ public sealed class TwoTierThumbManager : IDisposable
         var micro = _microMemCache.TryGet(thumbKey);
         if (micro is not null) return (micro, false);
         return (null, false);
+    }
+
+    /// <summary>
+    /// 网格渲染热路径专用零锁查图：
+    /// 1. 优先命中 384px 高清 LRU（SourceRect = null，居中裁切绘制）；
+    /// 2. 次优命中 64×64 RGB565 纹理图集页（返回整页 SKImage + UV SourceRect，零解码零上传）；
+    /// 3. 回退 96px 微缩略图 LRU；若图集页尚未解码到内存则附带 MissingAtlasPageId 供单页按需唤醒。
+    /// </summary>
+    public (SharedSkImage? Image, SKRect? SourceRect, bool IsHd, int MissingAtlasPageId) TryGetRenderImage(string thumbKey)
+    {
+        var hd = _hdMemCache.TryGet(thumbKey);
+        if (hd is not null) return (hd, null, true, -1);
+
+        var (atlasPage, srcRect, missingPageId) = _atlasStore.TryGetTile(thumbKey);
+        if (atlasPage is not null) return (atlasPage, srcRect, false, -1);
+
+        var micro = _microMemCache.TryGet(thumbKey);
+        if (micro is not null) return (micro, null, false, missingPageId);
+
+        return (null, null, false, missingPageId);
+    }
+
+    public int AtlasIndexedCount => _atlasStore.IndexedCount;
+
+    /// <summary>按需将单张 1024×1024 图集页解码进常驻内存（1 次解码立得 256 张图）</summary>
+    public void RequestAtlasPage(int pageId)
+    {
+        if (pageId < 0 || _migrating || _disposed) return;
+        if (_atlasStore.IsPageInMemory(pageId)) return;
+        if (!_loadingAtlasPages.TryAdd(pageId, 0)) return;
+
+        EnsureDecodeWorkersStarted();
+        lock (_decodeGate)
+        {
+            if (_disposed)
+            {
+                _loadingAtlasPages.TryRemove(pageId, out _);
+                return;
+            }
+            _atlasPageQueue.Enqueue(pageId);
+        }
+        ReleaseDecodeSignals(1);
     }
 
     /// <summary>
@@ -504,6 +572,7 @@ public sealed class TwoTierThumbManager : IDisposable
     {
         while (!_disposed)
         {
+            var atlasPageId = -1;
             MicroBatchJob? batchJob = null;
             DecodeJob? singleJob = null;
 
@@ -515,13 +584,21 @@ public sealed class TwoTierThumbManager : IDisposable
                 // 快拖模式下仅允许前 2 个工作线程参与解码，把 CPU 占用牢牢压低
                 if (!_scrubMode || workerId < ScrubDecodeWorkers)
                 {
-                    while (_scrubBatchQueue.Count > 0)
+                    if (_atlasPageQueue.Count > 0)
                     {
-                        var cand = _scrubBatchQueue.Dequeue();
-                        if (cand.Generation == curGen) { batchJob = cand; break; }
+                        atlasPageId = _atlasPageQueue.Dequeue();
                     }
 
-                    if (batchJob is null)
+                    if (atlasPageId < 0)
+                    {
+                        while (_scrubBatchQueue.Count > 0)
+                        {
+                            var cand = _scrubBatchQueue.Dequeue();
+                            if (cand.Generation == curGen) { batchJob = cand; break; }
+                        }
+                    }
+
+                    if (atlasPageId < 0 && batchJob is null)
                     {
                         while (_highDecodeQueue.Count > 0)
                         {
@@ -536,7 +613,7 @@ public sealed class TwoTierThumbManager : IDisposable
                         }
                     }
 
-                    if (batchJob is null && singleJob is null && !_scrubMode)
+                    if (atlasPageId < 0 && batchJob is null && singleJob is null && !_scrubMode)
                     {
                         while (_lowDecodeQueue.Count > 0)
                         {
@@ -551,6 +628,23 @@ public sealed class TwoTierThumbManager : IDisposable
                         }
                     }
                 }
+            }
+
+            if (atlasPageId >= 0)
+            {
+                try
+                {
+                    if (!_migrating && !_disposed && _atlasStore.TryLoadPageIntoMemory(atlasPageId))
+                    {
+                        ThumbnailReady?.Invoke("");
+                    }
+                }
+                catch { }
+                finally
+                {
+                    _loadingAtlasPages.TryRemove(atlasPageId, out _);
+                }
+                continue;
             }
 
             if (batchJob is not null)
@@ -926,6 +1020,12 @@ public sealed class TwoTierThumbManager : IDisposable
                         _microStore.PutBatch(toWrite);
                     }
                 }
+
+                // 回填完 micro-thumbs.db 后顺手补建新图集页
+                if (!ct.IsCancellationRequested)
+                {
+                    StartAtlasWarmupAndBuild(_orderedKeyProvider, initialDelayMs: 500);
+                }
             }
             catch (OperationCanceledException) { }
             catch { }
@@ -935,6 +1035,146 @@ public sealed class TwoTierThumbManager : IDisposable
     public void StopBackfill()
     {
         var old = Interlocked.Exchange(ref _backfillCts, null);
+        if (old is not null)
+        {
+            try { old.Cancel(); } catch { }
+            old.Dispose();
+        }
+    }
+
+    // ---------- 64×64 RGB565 纹理图集后台预热与增量构建 ----------
+
+    /// <summary>
+    /// 启动图集后台预热与一次性构建：
+    /// 1. 先低占用把已有 atlas.db 的全部 1024×1024 图集页解码成 RGB565 常驻内存（2 万张仅 ~80 页 / ~160MB，约 0.5 秒完成）；
+    /// 2. 再把尚未编入图集的照片按浏览顺序每 256 张拼成一页落盘（持久化后下次启动跳过构建，仅需 0.5 秒预热）。
+    /// </summary>
+    public void StartAtlasWarmupAndBuild(Func<IReadOnlyList<string>>? orderedKeyProvider = null, int initialDelayMs = 1200)
+    {
+        if (orderedKeyProvider is not null) _orderedKeyProvider = orderedKeyProvider;
+        StopAtlasTasks();
+        if (_migrating || _disposed || string.IsNullOrEmpty(CacheBaseDir)) return;
+
+        var cts = new CancellationTokenSource();
+        _atlasCts = cts;
+        var ct = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (initialDelayMs > 0) await Task.Delay(initialDelayMs, ct);
+                if (_migrating || _disposed || ct.IsCancellationRequested) return;
+
+                // 阶段 1：温和预热已有图集页到 RGB565 常驻内存（单线程轻节拍，不与首屏 HD 争抢）
+                var pageIds = _atlasStore.GetAllPageIds();
+                var loadedAny = false;
+                for (var i = 0; i < pageIds.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (_migrating || _disposed) return;
+                    if (_atlasStore.TryLoadPageIntoMemory(pageIds[i]))
+                    {
+                        loadedAny = true;
+                    }
+                    if ((i & 3) == 3) await Task.Delay(4, ct);
+                }
+                if (loadedAny && !ct.IsCancellationRequested)
+                {
+                    ThumbnailReady?.Invoke("");
+                }
+
+                // 阶段 2：按默认时间倒序收集尚未入图集的键，每 256 张打包成 1 页（低 CPU 2 核并发）
+                var missingKeys = new List<string>();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var provider = _orderedKeyProvider;
+                if (provider is not null)
+                {
+                    try
+                    {
+                        var ordered = provider();
+                        for (var i = 0; i < ordered.Count; i++)
+                        {
+                            var k = ordered[i];
+                            if (string.IsNullOrEmpty(k) || !seen.Add(k)) continue;
+                            if (!_atlasStore.ContainsKey(k)) missingKeys.Add(k);
+                        }
+                    }
+                    catch { }
+                }
+
+                // 补齐 micro-thumbs.db 中其他未覆盖的键
+                foreach (var k in _microStore.GetAllKeys())
+                {
+                    if (seen.Add(k) && !_atlasStore.ContainsKey(k)) missingKeys.Add(k);
+                }
+                if (missingKeys.Count == 0) return;
+
+                var parallelOpts = new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = 2,
+                    CancellationToken = ct
+                };
+
+                for (var offset = 0; offset < missingKeys.Count; offset += ThumbAtlasStore.SlotsPerPage)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (_migrating || _disposed) return;
+
+                    var count = Math.Min(ThumbAtlasStore.SlotsPerPage, missingKeys.Count - offset);
+                    var slice = missingKeys.GetRange(offset, count);
+                    var microBlobs = _microStore.GetBatch(slice);
+
+                    var decodedSlots = new SKBitmap?[count];
+                    Parallel.For(0, count, parallelOpts, idx =>
+                    {
+                        var key = slice[idx];
+                        if (microBlobs.TryGetValue(key, out var mBytes) && mBytes.Length > 0)
+                        {
+                            decodedSlots[idx] = _decoder.DecodeBytes(mBytes);
+                            return;
+                        }
+                        var hdFile = Path.Combine(ThumbsDir, key);
+                        if (File.Exists(hdFile))
+                        {
+                            try
+                            {
+                                var hdBytes = File.ReadAllBytes(hdFile);
+                                decodedSlots[idx] = _decoder.DecodeBytes(hdBytes, ThumbAtlasStore.CellSize * 2);
+                            }
+                            catch { }
+                        }
+                    });
+
+                    var pageItems = new List<(string Key, SKBitmap Bitmap)>(count);
+                    try
+                    {
+                        for (var i = 0; i < count; i++)
+                        {
+                            if (decodedSlots[i] is { } bmp) pageItems.Add((slice[i], bmp));
+                        }
+                        if (pageItems.Count > 0 && !ct.IsCancellationRequested && !_migrating)
+                        {
+                            _atlasStore.AppendBatch(pageItems);
+                            ThumbnailReady?.Invoke("");
+                        }
+                    }
+                    finally
+                    {
+                        for (var i = 0; i < count; i++) decodedSlots[i]?.Dispose();
+                    }
+
+                    await Task.Delay(15, ct);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+        }, ct);
+    }
+
+    public void StopAtlasTasks()
+    {
+        var old = Interlocked.Exchange(ref _atlasCts, null);
         if (old is not null)
         {
             try { old.Cancel(); } catch { }
@@ -957,7 +1197,11 @@ public sealed class TwoTierThumbManager : IDisposable
             TryDeleteFile(Path.Combine(PreviewsDir, key));
             TryDeleteFile(Path.Combine(PreviewsDir, ThumbPaths.ComputePreviewFileName(p)));
         }
-        if (keys.Count > 0) _microStore.RemoveKeys(keys);
+        if (keys.Count > 0)
+        {
+            _microStore.RemoveKeys(keys);
+            _atlasStore.RemoveKeys(keys);
+        }
     }
 
     public StorageStats GetStorageStats(string dbPath)
@@ -965,12 +1209,13 @@ public sealed class TwoTierThumbManager : IDisposable
         var (tCount, tBytes) = MeasureDir(ThumbsDir);
         var (pCount, pBytes) = MeasureDir(PreviewsDir);
         var (mCount, mBytes) = _microStore.GetStats();
+        var (_, _, aBytes) = _atlasStore.GetStats();
         long dbBytes = 0;
         foreach (var p in new[] { dbPath, dbPath + "-wal", dbPath + "-shm" })
         {
             try { var fi = new FileInfo(p); if (fi.Exists) dbBytes += fi.Length; } catch { }
         }
-        return new StorageStats(tBytes, tCount, mBytes, mCount, pBytes, pCount, dbBytes, CacheBaseDir, DefaultCacheDir);
+        return new StorageStats(tBytes, tCount, mBytes + aBytes, mCount, pBytes, pCount, dbBytes, CacheBaseDir, DefaultCacheDir);
     }
 
     public void ClearPreviews()
@@ -983,10 +1228,13 @@ public sealed class TwoTierThumbManager : IDisposable
     {
         if (_migrating) return;
         StopBackfill();
+        StopAtlasTasks();
         _microMemCache.Clear();
         _hdMemCache.Clear();
         _missingHdKeys.Clear();
+        _loadingAtlasPages.Clear();
         _microStore.Clear();
+        _atlasStore.Clear();
         ClearDirFiles(ThumbsDir);
     }
 
@@ -1050,6 +1298,7 @@ public sealed class TwoTierThumbManager : IDisposable
         _migrating = true;
         _migrationCancelRequested = false;
         StopBackfill();
+        StopAtlasTasks();
 
         try
         {
@@ -1061,6 +1310,7 @@ public sealed class TwoTierThumbManager : IDisposable
             var oldThumbs = ThumbsDir;
             var oldPreviews = PreviewsDir;
             var oldMicroDb = _microStore.DbPath;
+            var oldAtlasDb = _atlasStore.DbPath;
             var nextBase = Path.GetFullPath(targetBaseDir);
             var nextThumbs = Path.Combine(nextBase, "thumbs");
             var nextPreviews = Path.Combine(nextBase, "previews");
@@ -1072,8 +1322,9 @@ public sealed class TwoTierThumbManager : IDisposable
                 return new CacheMigrateResult(false, 0, 0, 0);
             }
 
-            // 先关闭 micro-thumbs.db 并做 WAL checkpoint，确保单文件完整可拷贝
+            // 先关闭 micro-thumbs.db 与 atlas.db 并做 WAL checkpoint，确保单文件完整可拷贝
             _microStore.Close();
+            _atlasStore.Close();
 
             var entries = new List<(string Src, string Dest, long Size)>();
             long totalBytes = 0;
@@ -1103,10 +1354,17 @@ public sealed class TwoTierThumbManager : IDisposable
                 entries.Add((oldMicroDb, Path.Combine(nextBase, "micro-thumbs.db"), fi.Length));
                 totalBytes += fi.Length;
             }
+            if (!string.IsNullOrEmpty(oldAtlasDb) && File.Exists(oldAtlasDb))
+            {
+                var fi = new FileInfo(oldAtlasDb);
+                entries.Add((oldAtlasDb, Path.Combine(nextBase, "atlas.db"), fi.Length));
+                totalBytes += fi.Length;
+            }
 
             if (_migrationCancelRequested)
             {
                 _microStore.Open(oldBase);
+                _atlasStore.Open(oldBase);
                 return new CacheMigrateResult(true, 0, 0, 0);
             }
 
@@ -1139,6 +1397,7 @@ public sealed class TwoTierThumbManager : IDisposable
                         if (di.AvailableFreeSpace < bytesNeeded + 16L * 1024 * 1024)
                         {
                             _microStore.Open(oldBase);
+                            _atlasStore.Open(oldBase);
                             var msg = $"目标磁盘剩余空间不足（可用 {FormatBytes(di.AvailableFreeSpace)}，迁移至少需要 {FormatBytes(bytesNeeded)}）";
                             onProgress?.Invoke(new CacheMigrationProgress("error", 0, entries.Count, 0, totalBytes, msg));
                             return new CacheMigrateResult(false, 0, 0, 0, msg);
@@ -1209,12 +1468,14 @@ public sealed class TwoTierThumbManager : IDisposable
             if (fatalError is not null)
             {
                 _microStore.Open(oldBase);
+                _atlasStore.Open(oldBase);
                 onProgress?.Invoke(new CacheMigrationProgress("error", done, total, copiedBytes, totalBytes, fatalError));
                 return new CacheMigrateResult(false, 0, 0, 0, fatalError);
             }
             if (_migrationCancelRequested)
             {
                 _microStore.Open(oldBase);
+                _atlasStore.Open(oldBase);
                 return new CacheMigrateResult(true, 0, 0, 0);
             }
 
@@ -1240,6 +1501,11 @@ public sealed class TwoTierThumbManager : IDisposable
                 TryDeleteFile(oldMicroDb + "-wal");
                 TryDeleteFile(oldMicroDb + "-shm");
             }
+            if (!string.IsNullOrEmpty(oldAtlasDb))
+            {
+                TryDeleteFile(oldAtlasDb + "-wal");
+                TryDeleteFile(oldAtlasDb + "-shm");
+            }
             if (!PathsEqual(oldBase, DefaultCacheDir))
             {
                 TryDeleteEmptyDir(oldThumbs);
@@ -1260,8 +1526,10 @@ public sealed class TwoTierThumbManager : IDisposable
     {
         _disposed = true;
         StopBackfill();
+        StopAtlasTasks();
         lock (_decodeGate)
         {
+            _atlasPageQueue.Clear();
             _scrubBatchQueue.Clear();
             _highDecodeQueue.Clear();
             _lowDecodeQueue.Clear();
@@ -1270,6 +1538,7 @@ public sealed class TwoTierThumbManager : IDisposable
         _decodeSignal.Dispose();
         _microMemCache.Dispose();
         _hdMemCache.Dispose();
+        _atlasStore.Dispose();
         _microStore.Dispose();
     }
 

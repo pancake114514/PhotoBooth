@@ -362,4 +362,148 @@ public sealed class CacheAndDecoderTests : IDisposable
         Assert.Same(hdReady.Task, okHd);
         Assert.True(mgr.TryGetMemoryImage(keys[0]).IsHd);
     }
+
+    [Fact]
+    public void ThumbAtlasStore_PacksMultiPageRgb565_PersistsAndDrawsCleanly()
+    {
+        var dir = CreateTempDir("pb-atlas-unit-");
+        const int count = 270; // 跨越第 0 页（256 格）与第 1 页（14 格）
+
+        using (var store = new ThumbAtlasStore())
+        {
+            store.Open(dir);
+            var batch = new List<(string Key, SKBitmap Bitmap)>(count);
+            try
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var bmp = new SKBitmap(96, 72);
+                    using var c = new SKCanvas(bmp);
+                    c.Clear(new SKColor((byte)(i % 256), (byte)((i * 3) % 256), 180));
+                    batch.Add(($"img_{i:D4}.jpg", bmp));
+                }
+
+                var written = store.AppendBatch(batch);
+                Assert.Equal(count, written);
+                var stats = store.GetStats();
+                Assert.Equal(count, stats.KeyCount);
+                Assert.Equal(2, stats.PageCount);
+                Assert.True(stats.Bytes > 0);
+            }
+            finally
+            {
+                foreach (var (_, b) in batch) b.Dispose();
+            }
+        }
+
+        // 重新打开验证持久化索引 + 按需 RGB565 解码 + 真实 SKCanvas 裁切绘制
+        using var reopened = new ThumbAtlasStore();
+        reopened.Open(dir);
+        Assert.Equal(count, reopened.IndexedCount);
+
+        var (beforeImg, _, missingPid) = reopened.TryGetTile("img_0260.jpg");
+        Assert.Null(beforeImg);
+        Assert.Equal(1, missingPid);
+
+        Assert.True(reopened.TryLoadPageIntoMemory(1));
+        var (afterImg, srcRect, missingAfter) = reopened.TryGetTile("img_0260.jpg");
+        Assert.NotNull(afterImg);
+        Assert.Equal(-1, missingAfter);
+        Assert.Equal(ThumbAtlasStore.PagePixelSize * ThumbAtlasStore.PagePixelSize * 2L, afterImg!.EstimatedBytes);
+        Assert.Equal(63f, srcRect.Width);
+        Assert.Equal(63f, srcRect.Height);
+
+        var skImg = afterImg.TryAcquire(out var acquired);
+        Assert.True(acquired && skImg is not null);
+        try
+        {
+            using var target = new SKBitmap(128, 128);
+            using var canvas = new SKCanvas(target);
+            using var paint = new SKPaint { FilterQuality = SKFilterQuality.Low };
+            canvas.DrawImage(skImg!, srcRect, new SKRect(0, 0, 128, 128), paint);
+            canvas.Flush();
+            var center = target.GetPixel(64, 64);
+            Assert.True(center.Blue > 150);
+        }
+        finally
+        {
+            afterImg.Release();
+        }
+    }
+
+    [Fact]
+    public async Task TwoTierThumbManager_AtlasBuildWarmupAndMigration_WorksEndToEnd()
+    {
+        var oldCache = CreateTempDir("pb-atlas-mig-old-");
+        var newCache = CreateTempDir("pb-atlas-mig-new-");
+        var albumDir = CreateTempDir("pb-atlas-mig-album-");
+
+        var decoder = new WicImageDecoder();
+        using var mgr = new TwoTierThumbManager(decoder);
+        mgr.InitWithFallback("", oldCache);
+
+        var keys = new List<string>();
+        for (var i = 0; i < 20; i++)
+        {
+            var photo = Path.Combine(albumDir, $"a_{i:D2}.jpg");
+            WriteTestJpeg(photo, 320, 240);
+            var res = await mgr.GenerateThumbAsync(photo, urgent: true);
+            Assert.NotNull(res.ThumbPath);
+            keys.Add(res.ThumbPath!);
+        }
+
+        // 构建图集并验证 TryGetRenderImage 零锁命中 Atlas UV
+        mgr.Initialize(oldCache);
+        var built = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mgr.ThumbnailReady += _ =>
+        {
+            if (mgr.AtlasIndexedCount >= 20) built.TrySetResult(true);
+        };
+        mgr.StartAtlasWarmupAndBuild(() => keys, initialDelayMs: 0);
+        var done = await Task.WhenAny(built.Task, Task.Delay(8000));
+        Assert.Same(built.Task, done);
+
+        var (atlasImg, srcRect, isHd, missingPid) = mgr.TryGetRenderImage(keys[5]);
+        Assert.NotNull(atlasImg);
+        Assert.NotNull(srcRect);
+        Assert.False(isHd);
+        Assert.Equal(-1, missingPid);
+
+        // 迁移缓存目录，验证 atlas.db 一并迁移且新目录索引完好
+        var mig = await mgr.MigrateCacheDirectoryAsync(newCache, migrateFiles: true);
+        Assert.Null(mig.Error);
+        Assert.False(mig.Canceled);
+        Assert.True(File.Exists(Path.Combine(newCache, "atlas.db")));
+        Assert.Equal(20, mgr.AtlasIndexedCount);
+    }
+
+    [Fact]
+    public void SqliteRepository_ListGridIndexAndGetPhotoById_MatchFullOrder()
+    {
+        var dir = CreateTempDir("pb-grid-idx-");
+        using var repo = new SqliteRepository(Path.Combine(dir, "photobooth.db"));
+        var f = repo.AddFolder(dir, "IdxAlbum");
+
+        repo.FlushScanBatch(f.Id, [
+            new PhotoUpsertRecord(f.Id, Path.Combine(dir, "1.jpg"), "1.jpg", 100, 1000, 800, 600, "jpg", "k1.jpg", 2000, null, null, null, null, null, null, null, null, null, null),
+            new PhotoUpsertRecord(f.Id, Path.Combine(dir, "2.jpg"), "2.jpg", 100, 1000, 800, 600, "jpg", "k2.jpg", 5000, null, null, null, null, null, null, null, null, null, null),
+            new PhotoUpsertRecord(f.Id, Path.Combine(dir, "3.jpg"), "3.jpg", 100, 1000, 800, 600, "jpg", null, 3000, null, null, null, null, null, null, null, null, null, null)
+        ], []);
+
+        var idx = repo.ListGridIndex(f.Id);
+        Assert.Equal(3, idx.Count);
+        Assert.Equal("k2.jpg", idx[0].ThumbKey); // taken_at = 5000 最新优先
+        Assert.Equal(ThumbPaths.ComputeThumbFileName(Path.Combine(dir, "3.jpg")), idx[1].ThumbKey);
+        Assert.Equal("k1.jpg", idx[2].ThumbKey);
+
+        repo.UpdateRating(idx[0].Id, 4);
+        repo.UpdateFavorite(idx[0].Id, true);
+        var refreshed = repo.ListGridIndex(f.Id);
+        Assert.Equal((byte)4, refreshed[0].Rating);
+        Assert.True(refreshed[0].IsFavorite);
+
+        var full = repo.GetPhotoById(idx[0].Id);
+        Assert.NotNull(full);
+        Assert.Equal("2.jpg", full!.Filename);
+    }
 }

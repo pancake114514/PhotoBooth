@@ -29,6 +29,7 @@ public sealed class VirtualPhotoGridControl : Control
     private const double TouchpadDeltaThreshold = 0.75;
 
     private TwoTierThumbManager? _thumbs;
+    private Func<int, GridIndexItem?>? _getIndex;
     private Func<int, PhotoItem?>? _getPhoto;
     private Action<int, int>? _ensureRange;
 
@@ -153,11 +154,13 @@ public sealed class VirtualPhotoGridControl : Control
 
     public void Bind(
         TwoTierThumbManager thumbs,
+        Func<int, GridIndexItem?> getIndex,
         Func<int, PhotoItem?> getPhoto,
         Action<int, int> ensureRange)
     {
         if (_thumbs is not null) _thumbs.ThumbnailReady -= OnThumbnailReady;
         _thumbs = thumbs;
+        _getIndex = getIndex;
         _getPhoto = getPhoto;
         _ensureRange = ensureRange;
         _thumbs.ThumbnailReady += OnThumbnailReady;
@@ -385,7 +388,7 @@ public sealed class VirtualPhotoGridControl : Control
     private Dictionary<long, GridRect> CaptureCurrentVisualRects()
     {
         var map = new Dictionary<long, GridRect>();
-        if (_totalCount <= 0 || _getPhoto is null || ActiveLayoutWidth <= 0 || Bounds.Height <= 0) return map;
+        if (_totalCount <= 0 || (_getIndex is null && _getPhoto is null) || ActiveLayoutWidth <= 0 || Bounds.Height <= 0) return map;
 
         var curM = GridGeometry.ComputeMetrics(ActiveLayoutWidth, _cellSize);
         var curRange = GridGeometry.ComputeVirtualRange(_totalCount, curM, _scrollTop, Bounds.Height, overscanRows: GridGeometry.OverscanRows + 2);
@@ -395,8 +398,11 @@ public sealed class VirtualPhotoGridControl : Control
 
         for (var i = curRange.StartIndex; i < curRange.EndIndex; i++)
         {
-            var photo = _getPhoto(i);
-            if (photo is null) continue;
+            long photoId;
+            if (_getIndex?.Invoke(i) is { } idxItem) photoId = idxItem.Id;
+            else if (_getPhoto?.Invoke(i) is { } photo) photoId = photo.Id;
+            else continue;
+
             var row = i / curM.Cols;
             var col = i % curM.Cols;
             var target = new GridRect(
@@ -404,14 +410,14 @@ public sealed class VirtualPhotoGridControl : Control
                 row * curM.Stride - _scrollTop,
                 curM.TileSize);
 
-            if (prevFlipActive && _flipActive && _flipFromRects.TryGetValue(photo.Id, out var oldFrom))
+            if (prevFlipActive && _flipActive && _flipFromRects.TryGetValue(photoId, out var oldFrom))
             {
                 var adjusted = oldFrom with { Y = oldFrom.Y + prevScrollDelta };
-                map[photo.Id] = GridRect.Lerp(adjusted, target, prevEased);
+                map[photoId] = GridRect.Lerp(adjusted, target, prevEased);
             }
             else
             {
-                map[photo.Id] = target;
+                map[photoId] = target;
             }
         }
         return map;
@@ -538,7 +544,7 @@ public sealed class VirtualPhotoGridControl : Control
         }, DispatcherPriority.Render);
     }
 
-    private void ScheduleVisibleHdHeal(List<PhotoItem> missingHdVisible)
+    private void ScheduleVisibleHdHeal(List<(string Key, string? Path)> missingHdVisible)
     {
         if (missingHdVisible.Count == 0 || _thumbs is null) return;
         if (Interlocked.Exchange(ref _hdHealQueued, 1) != 0) return;
@@ -549,15 +555,26 @@ public sealed class VirtualPhotoGridControl : Control
             if (Environment.TickCount64 - _lastFastScrollTick < 120) return;
             var ct = _viewportCts.Token;
             var gen = _thumbs.CurrentViewportGeneration;
-            foreach (var p in missingHdVisible)
+            foreach (var (key, path) in missingHdVisible)
             {
-                var key = p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
                 if (!_thumbs.IsHdUnavailable(key))
                 {
-                    _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: true, generation: gen);
+                    _thumbs.RequestLoad(key, path, loadHd: true, ct, highPriority: true, generation: gen);
                 }
             }
         }, DispatcherPriority.Background);
+    }
+
+    private string? TryResolveThumbKey(int index, out string? originalPath)
+    {
+        var p = _getPhoto?.Invoke(index);
+        if (p is not null)
+        {
+            originalPath = p.Path;
+            return p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
+        }
+        originalPath = null;
+        return _getIndex?.Invoke(index)?.ThumbKey;
     }
 
     private void RequestViewportDataAndRedraw(bool revealScrollbar)
@@ -609,42 +626,39 @@ public sealed class VirtualPhotoGridControl : Control
                 _lastStartIndex = reqRange.StartIndex;
 
                 var isScrubbing = Environment.TickCount64 - _lastFastScrollTick < 120;
-                // 快拖期间仅拉取严格可见页并做 35ms 尾沿防抖，避免飞掠中间页触发大量 SQLite OFFSET 查询
-                var lookahead = isScrubbing ? 0 : 120;
-                var lookbehind = isScrubbing ? 0 : 48;
-                var baseStart = isScrubbing ? reqVisRange.StartIndex : reqRange.StartIndex;
-                var baseEnd = isScrubbing ? reqVisRange.EndIndex : reqRange.EndIndex;
-                var reqStart = Math.Max(0, baseStart - (_scrollDir < 0 ? lookahead : lookbehind));
-                var reqEnd = Math.Min(_totalCount, baseEnd + (_scrollDir > 0 ? lookahead : lookbehind));
-
-                if (isScrubbing)
-                {
-                    _pendingEnsureRange = (reqStart, reqEnd);
-                    _scrubPageDebounceTimer.Stop();
-                    _scrubPageDebounceTimer.Start();
-                }
-                else
+                // 有轻量常驻索引时，快拖期间完全不需要触发 SQLite OFFSET 分页查询（悬停或松手后才拉取完整元数据页）
+                if (!isScrubbing)
                 {
                     _scrubPageDebounceTimer.Stop();
                     _pendingEnsureRange = null;
+                    const int lookahead = 120;
+                    const int lookbehind = 48;
+                    var reqStart = Math.Max(0, reqRange.StartIndex - (_scrollDir < 0 ? lookahead : lookbehind));
+                    var reqEnd = Math.Min(_totalCount, reqRange.EndIndex + (_scrollDir > 0 ? lookahead : lookbehind));
                     _ensureRange?.Invoke(reqStart, reqEnd);
                 }
+                else if (_getIndex is null)
+                {
+                    // 无轻量索引时的兼容回退：快拖做 35ms 分页防抖
+                    _pendingEnsureRange = (reqVisRange.StartIndex, reqVisRange.EndIndex);
+                    _scrubPageDebounceTimer.Stop();
+                    _scrubPageDebounceTimer.Start();
+                }
 
-                if (_thumbs is not null && _getPhoto is not null)
+                if (_thumbs is not null && (_getIndex is not null || _getPhoto is not null))
                 {
                     if (isScrubbing)
                     {
                         _scrubSettleTimer.Stop();
                         _scrubSettleTimer.Start();
                         _thumbs.SetScrubMode(true);
-                        // O(1) 换代丢弃上一帧过时微缩略图任务，并把当前屏已加载元数据的照片打包做单次 SQLite GetBatch（2 核低开销边拖边出图）
+                        // O(1) 换代；已常驻内存的 64px RGB565 图集直接 0 开销命中，未入图集的新图才走 2 核批量微缩略图
                         var scrubGen = _thumbs.AdvanceViewportGeneration();
                         _scrubKeyBuffer.Clear();
                         for (var i = reqVisRange.StartIndex; i < reqVisRange.EndIndex; i++)
                         {
-                            var p = _getPhoto(i);
-                            if (p is null) continue;
-                            _scrubKeyBuffer.Add(p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path));
+                            var key = TryResolveThumbKey(i, out _);
+                            if (!string.IsNullOrEmpty(key)) _scrubKeyBuffer.Add(key);
                         }
                         if (_scrubKeyBuffer.Count > 0)
                         {
@@ -660,29 +674,26 @@ public sealed class VirtualPhotoGridControl : Control
                         // 动态保证 HD LRU 足以容纳整个可见视口 + 上下缓冲 + 预取，绝不发生预取反噬淘汰可见卡片
                         _thumbs.EnsureHdCacheForTiles((reqRange.EndIndex - reqRange.StartIndex) + preCount + metrics.Cols * 4);
 
-                        // 1. 屏幕内严格可见卡片：最高优先级立即加载并升级 384px 高清
+                        // 1. 屏幕内严格可见卡片：最高优先级立即加载并升级 384px 高清（直接用轻索引 ThumbKey，0ms 等 SQLite！）
                         for (var i = reqVisRange.StartIndex; i < reqVisRange.EndIndex; i++)
                         {
-                            var p = _getPhoto(i);
-                            if (p is null) continue;
-                            var key = p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
-                            _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: true, generation: gen);
+                            var key = TryResolveThumbKey(i, out var path);
+                            if (string.IsNullOrEmpty(key)) continue;
+                            _thumbs.RequestLoad(key, path, loadHd: true, ct, highPriority: true, generation: gen);
                         }
 
                         // 2. 视口外上下 2 行缓冲 + 滚动方向预取：低优先级后台解码，绝不阻塞首屏变清晰
                         for (var i = reqRange.StartIndex; i < reqVisRange.StartIndex; i++)
                         {
-                            var p = _getPhoto(i);
-                            if (p is null) continue;
-                            var key = p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
-                            _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: false, generation: gen);
+                            var key = TryResolveThumbKey(i, out var path);
+                            if (string.IsNullOrEmpty(key)) continue;
+                            _thumbs.RequestLoad(key, path, loadHd: true, ct, highPriority: false, generation: gen);
                         }
                         for (var i = reqVisRange.EndIndex; i < reqRange.EndIndex; i++)
                         {
-                            var p = _getPhoto(i);
-                            if (p is null) continue;
-                            var key = p.ThumbPath ?? ThumbPaths.ComputeThumbFileName(p.Path);
-                            _thumbs.RequestLoad(key, p.Path, loadHd: true, ct, highPriority: false, generation: gen);
+                            var key = TryResolveThumbKey(i, out var path);
+                            if (string.IsNullOrEmpty(key)) continue;
+                            _thumbs.RequestLoad(key, path, loadHd: true, ct, highPriority: false, generation: gen);
                         }
 
                         if (_scrollDir > 0)
@@ -690,8 +701,8 @@ public sealed class VirtualPhotoGridControl : Control
                             var end = Math.Min(_totalCount, reqRange.EndIndex + preCount);
                             for (var i = reqRange.EndIndex; i < end; i++)
                             {
-                                var p = _getPhoto(i);
-                                if (p?.ThumbPath is not null) _thumbs.RequestLoad(p.ThumbPath, null, loadHd: true, ct, highPriority: false, generation: gen);
+                                var key = TryResolveThumbKey(i, out _);
+                                if (!string.IsNullOrEmpty(key)) _thumbs.RequestLoad(key, null, loadHd: true, ct, highPriority: false, generation: gen);
                             }
                         }
                         else
@@ -699,8 +710,8 @@ public sealed class VirtualPhotoGridControl : Control
                             var start = Math.Max(0, reqRange.StartIndex - preCount);
                             for (var i = reqRange.StartIndex - 1; i >= start; i--)
                             {
-                                var p = _getPhoto(i);
-                                if (p?.ThumbPath is not null) _thumbs.RequestLoad(p.ThumbPath, null, loadHd: true, ct, highPriority: false, generation: gen);
+                                var key = TryResolveThumbKey(i, out _);
+                                if (!string.IsNullOrEmpty(key)) _thumbs.RequestLoad(key, null, loadHd: true, ct, highPriority: false, generation: gen);
                             }
                         }
                     }
@@ -885,6 +896,7 @@ public sealed class VirtualPhotoGridControl : Control
             flipEased,
             _flipScrollAtStart - _scrollTop,
             flipActive ? _flipFromRects : null,
+            _getIndex,
             _getPhoto,
             _thumbs,
             isScrubbing ? null : ScheduleVisibleHdHeal));
@@ -950,9 +962,10 @@ public sealed class VirtualPhotoGridControl : Control
         private readonly double _flipEased;
         private readonly double _flipScrollDelta;
         private readonly Dictionary<long, GridRect>? _flipFromRects;
+        private readonly Func<int, GridIndexItem?>? _getIndex;
         private readonly Func<int, PhotoItem?>? _getPhoto;
         private readonly TwoTierThumbManager? _thumbs;
-        private readonly Action<List<PhotoItem>>? _onMissingVisibleHd;
+        private readonly Action<List<(string Key, string? Path)>>? _onMissingVisibleHd;
 
         public Rect Bounds { get; }
 
@@ -968,9 +981,10 @@ public sealed class VirtualPhotoGridControl : Control
             double flipEased,
             double flipScrollDelta,
             Dictionary<long, GridRect>? flipFromRects,
+            Func<int, GridIndexItem?>? getIndex,
             Func<int, PhotoItem?>? getPhoto,
             TwoTierThumbManager? thumbs,
-            Action<List<PhotoItem>>? onMissingVisibleHd)
+            Action<List<(string Key, string? Path)>>? onMissingVisibleHd)
         {
             Bounds = bounds;
             _layoutWidth = layoutWidth;
@@ -983,6 +997,7 @@ public sealed class VirtualPhotoGridControl : Control
             _flipEased = flipEased;
             _flipScrollDelta = flipScrollDelta;
             _flipFromRects = flipFromRects;
+            _getIndex = getIndex;
             _getPhoto = getPhoto;
             _thumbs = thumbs;
             _onMissingVisibleHd = onMissingVisibleHd;
@@ -1038,7 +1053,8 @@ public sealed class VirtualPhotoGridControl : Control
             var subTextPaint = paints.SubTextPaint;
             var endPaint = paints.EndPaint;
 
-            List<PhotoItem>? missingHdVisible = null;
+            List<(string Key, string? Path)>? missingHdVisible = null;
+            HashSet<int>? missingAtlasPages = null;
             for (var i = range.StartIndex; i < range.EndIndex; i++)
             {
                 var row = i / m.Cols;
@@ -1048,10 +1064,13 @@ public sealed class VirtualPhotoGridControl : Control
                     row * m.Stride - _scrollTop,
                     m.TileSize);
 
-                var photo = _getPhoto?.Invoke(i);
+                var idxItem = _getIndex?.Invoke(i);
+                var photo = idxItem.HasValue ? null : _getPhoto?.Invoke(i);
+                long? itemId = idxItem.HasValue ? idxItem.Value.Id : photo?.Id;
+
                 var draw = targetRect;
-                if (_flipActive && photo is not null && _flipFromRects is not null &&
-                    _flipFromRects.TryGetValue(photo.Id, out var fromRect))
+                if (_flipActive && itemId.HasValue && _flipFromRects is not null &&
+                    _flipFromRects.TryGetValue(itemId.Value, out var fromRect))
                 {
                     var adjustedFrom = fromRect with { Y = fromRect.Y + _flipScrollDelta };
                     draw = GridRect.Lerp(adjustedFrom, targetRect, _flipEased);
@@ -1070,16 +1089,26 @@ public sealed class VirtualPhotoGridControl : Control
                 }
                 canvas.DrawRect(tileRect, tilePaint);
 
-                if (photo is null) continue;
+                if (!idxItem.HasValue && photo is null) continue;
 
                 var isHover = !_flipActive && i == _hoverIndex;
-                var key = photo.ThumbPath ?? ThumbPaths.ComputeThumbFileName(photo.Path);
+                var key = idxItem.HasValue
+                    ? idxItem.Value.ThumbKey
+                    : (photo!.ThumbPath ?? ThumbPaths.ComputeThumbFileName(photo.Path));
+                var isFavorite = idxItem.HasValue ? idxItem.Value.IsFavorite : photo!.IsFavorite;
+                var rating = idxItem.HasValue ? idxItem.Value.Rating : photo!.Rating;
+
                 if (_thumbs is not null)
                 {
-                    var (shared, isHd) = _thumbs.TryGetMemoryImage(key);
+                    var (shared, atlasSrcRect, isHd, missingAtlasPageId) = _thumbs.TryGetRenderImage(key);
+                    if (missingAtlasPageId >= 0)
+                    {
+                        (missingAtlasPages ??= []).Add(missingAtlasPageId);
+                    }
                     if (!isHd && _onMissingVisibleHd is not null && y + size > 0 && y < Bounds.Height && !_thumbs.IsHdUnavailable(key))
                     {
-                        (missingHdVisible ??= []).Add(photo);
+                        var origPath = photo?.Path ?? _getPhoto?.Invoke(i)?.Path;
+                        (missingHdVisible ??= []).Add((key, origPath));
                     }
                     if (shared is not null)
                     {
@@ -1088,7 +1117,15 @@ public sealed class VirtualPhotoGridControl : Control
                         {
                             try
                             {
-                                DrawCoverImage(canvas, skImg, tileRect, isHover ? 1.03f : 1.0f, isHd ? imgPaint : microPaint);
+                                var zoom = isHover ? 1.03f : 1.0f;
+                                if (atlasSrcRect.HasValue)
+                                {
+                                    DrawAtlasTile(canvas, skImg, atlasSrcRect.Value, tileRect, zoom, microPaint);
+                                }
+                                else
+                                {
+                                    DrawCoverImage(canvas, skImg, tileRect, zoom, isHd ? imgPaint : microPaint);
+                                }
                             }
                             finally
                             {
@@ -1099,20 +1136,20 @@ public sealed class VirtualPhotoGridControl : Control
                 }
 
                 // 收藏 & 星级胶囊角标
-                if (photo.IsFavorite || photo.Rating > 0)
+                if (isFavorite || rating > 0)
                 {
                     var bx = x + 6f;
                     var by = y + 6f;
-                    if (photo.IsFavorite)
+                    if (isFavorite)
                     {
                         var favPill = new SKRect(bx, by, bx + 20f, by + 20f);
                         canvas.DrawRoundRect(favPill, 10f, 10f, badgeBgPaint);
                         DrawHeart(canvas, bx + 10f, by + 10.5f, 4.6f, favPaint);
                         bx += 24f;
                     }
-                    if (photo.Rating > 0)
+                    if (rating > 0)
                     {
-                        var ratingText = photo.Rating.ToString();
+                        var ratingText = rating.ToString();
                         const float pillW = 28f;
                         var ratePill = new SKRect(bx, by, bx + pillW, by + 20f);
                         canvas.DrawRoundRect(ratePill, 10f, 10f, badgeBgPaint);
@@ -1121,30 +1158,34 @@ public sealed class VirtualPhotoGridControl : Control
                     }
                 }
 
-                // 悬停时显示底部渐变标题与内描边
+                // 悬停时显示底部渐变标题与内描边（仅对单张悬停卡片查询完整元数据）
                 if (isHover)
                 {
-                    var gradTop = y + Math.Max(0f, size - 46f);
-                    using var gradShader = SKShader.CreateLinearGradient(
-                        new SKPoint(x, gradTop),
-                        new SKPoint(x, y + size),
-                        [new SKColor(0, 0, 0, 0), new SKColor(0, 0, 0, 188)],
-                        SKShaderTileMode.Clamp);
-                    using var gradPaint = new SKPaint { Shader = gradShader };
-                    canvas.DrawRect(new SKRect(x, gradTop, x + size, y + size), gradPaint);
-
-                    canvas.Save();
-                    canvas.ClipRect(new SKRect(x + 6f, gradTop, x + size - 6f, y + size - 4f));
-                    var hasDate = photo.TakenAt.HasValue;
-                    var nameY = hasDate ? y + size - 20f : y + size - 8f;
-                    canvas.DrawText(TrimText(photo.Filename, whiteTextPaint, size - 14f), x + 7f, nameY, whiteTextPaint);
-                    if (hasDate)
+                    photo ??= _getPhoto?.Invoke(i);
+                    if (photo is not null)
                     {
-                        var dateStr = DateTimeOffset.FromUnixTimeMilliseconds(photo.TakenAt!.Value)
-                            .ToLocalTime().ToString("yyyy-MM-dd");
-                        canvas.DrawText(dateStr, x + 7f, y + size - 7f, subTextPaint);
+                        var gradTop = y + Math.Max(0f, size - 46f);
+                        using var gradShader = SKShader.CreateLinearGradient(
+                            new SKPoint(x, gradTop),
+                            new SKPoint(x, y + size),
+                            [new SKColor(0, 0, 0, 0), new SKColor(0, 0, 0, 188)],
+                            SKShaderTileMode.Clamp);
+                        using var gradPaint = new SKPaint { Shader = gradShader };
+                        canvas.DrawRect(new SKRect(x, gradTop, x + size, y + size), gradPaint);
+
+                        canvas.Save();
+                        canvas.ClipRect(new SKRect(x + 6f, gradTop, x + size - 6f, y + size - 4f));
+                        var hasDate = photo.TakenAt.HasValue;
+                        var nameY = hasDate ? y + size - 20f : y + size - 8f;
+                        canvas.DrawText(TrimText(photo.Filename, whiteTextPaint, size - 14f), x + 7f, nameY, whiteTextPaint);
+                        if (hasDate)
+                        {
+                            var dateStr = DateTimeOffset.FromUnixTimeMilliseconds(photo.TakenAt!.Value)
+                                .ToLocalTime().ToString("yyyy-MM-dd");
+                            canvas.DrawText(dateStr, x + 7f, y + size - 7f, subTextPaint);
+                        }
+                        canvas.Restore();
                     }
-                    canvas.Restore();
 
                     canvas.DrawRect(new SKRect(x + 0.5f, y + 0.5f, x + size - 0.5f, y + size - 0.5f), hoverRingPaint);
                 }
@@ -1160,10 +1201,25 @@ public sealed class VirtualPhotoGridControl : Control
             }
 
             canvas.Restore();
+            if (missingAtlasPages is not null && _thumbs is not null)
+            {
+                foreach (var pid in missingAtlasPages) _thumbs.RequestAtlasPage(pid);
+            }
             if (missingHdVisible is { Count: > 0 })
             {
                 _onMissingVisibleHd?.Invoke(missingHdVisible);
             }
+        }
+
+        private static void DrawAtlasTile(SKCanvas canvas, SKImage atlasImg, SKRect src, SKRect dst, float zoom, SKPaint paint)
+        {
+            if (zoom > 1.001f)
+            {
+                var insetX = src.Width * (1f - 1f / zoom) * 0.5f;
+                var insetY = src.Height * (1f - 1f / zoom) * 0.5f;
+                src = new SKRect(src.Left + insetX, src.Top + insetY, src.Right - insetX, src.Bottom - insetY);
+            }
+            canvas.DrawImage(atlasImg, src, dst, paint);
         }
 
         private static void DrawCoverImage(SKCanvas canvas, SKImage img, SKRect dst, float zoom, SKPaint paint)

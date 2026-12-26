@@ -319,6 +319,66 @@ public sealed class SqliteRepository : IDisposable
         }
     }
 
+    /// <summary>一次性读取当前筛选/排序下的全部轻量网格索引（2 万条约 10ms / 1.3MB），消除快拖时的 OFFSET 扫描</summary>
+    public List<GridIndexItem> ListGridIndex(long? folderId, PhotoListOptions? opts = null)
+    {
+        opts ??= new PhotoListOptions();
+        var orderBy = opts.SortBy switch
+        {
+            SortBy.TakenAsc => "COALESCE(taken_at, mtime) ASC, id ASC",
+            SortBy.Filename => "filename COLLATE NOCASE ASC, id ASC",
+            _ => "COALESCE(taken_at, mtime) DESC, id DESC"
+        };
+
+        lock (_gate)
+        {
+            var (whereSql, parameters) = BuildFilterWhere(folderId, opts);
+            var list = new List<GridIndexItem>(1024);
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = $"SELECT id, path, thumb_path, rating, favorite FROM photos WHERE {whereSql} ORDER BY {orderBy}";
+            AddParameters(cmd, parameters);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var id = r.GetInt64(0);
+                var key = r.IsDBNull(2) ? ThumbPaths.ComputeThumbFileName(r.GetString(1)) : r.GetString(2);
+                var rating = (byte)Math.Clamp(r.GetInt32(3), 0, 5);
+                var fav = r.GetInt32(4) == 1;
+                list.Add(new GridIndexItem(id, key, rating, fav));
+            }
+            return list;
+        }
+    }
+
+    /// <summary>按默认总览时间倒序返回全库缩略图键，供 64px 纹理图集按相邻浏览顺序打包</summary>
+    public List<string> ListOrderedThumbKeys()
+    {
+        lock (_gate)
+        {
+            var list = new List<string>(2048);
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = "SELECT path, thumb_path FROM photos ORDER BY COALESCE(taken_at, mtime) DESC, id DESC";
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                list.Add(r.IsDBNull(1) ? ThumbPaths.ComputeThumbFileName(r.GetString(0)) : r.GetString(1));
+            }
+            return list;
+        }
+    }
+
+    public PhotoItem? GetPhotoById(long id)
+    {
+        lock (_gate)
+        {
+            using var cmd = _conn.CreateCommand();
+            cmd.CommandText = $"SELECT {PhotoColumns} FROM photos WHERE id = $id LIMIT 1";
+            cmd.Parameters.AddWithValue("$id", id);
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? ReadPhoto(r) : null;
+        }
+    }
+
     public GpsPhotoList ListGpsPhotos(long? folderId, PhotoListOptions? opts = null)
     {
         opts ??= new PhotoListOptions();

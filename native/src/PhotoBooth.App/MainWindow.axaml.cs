@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     private string _searchQuery = "";
 
     private readonly Dictionary<int, IReadOnlyList<PhotoItem>> _photoPages = [];
+    private List<GridIndexItem> _gridIndex = [];
     private readonly HashSet<int> _inflightPages = [];
     private readonly SemaphoreSlim _pageFetchGate = new(2);
     private volatile int _wantedStartPage;
@@ -92,7 +93,7 @@ public sealed partial class MainWindow : Window
         ApplySidebarState();
 
         // 绑定 Skia GPU 虚拟照片网格与悬浮滚动条
-        PhotoGrid.Bind(_services.Thumbs, GetGridPhoto, EnsureGridRange);
+        PhotoGrid.Bind(_services.Thumbs, GetGridIndex, GetGridPhoto, EnsureGridRange);
         PhotoGrid.ScrollMetricsChanged += (top, vh, ch, reveal) => GridScrollbar.UpdateMetrics(top, vh, ch, reveal);
         GridScrollbar.ScrollRequested += top => PhotoGrid.ScrollTo(top, revealScrollbar: true, fromScrollbarDrag: true);
         GridScrollbar.DragEnded += () => PhotoGrid.NotifyScrollbarDragEnded();
@@ -212,6 +213,7 @@ public sealed partial class MainWindow : Window
             _loadSeq++;
             _gpsSeq++;
             _photoPages.Clear();
+            _gridIndex = [];
             _inflightPages.Clear();
             _totalCount = 0;
             _gpsPhotos.Clear();
@@ -236,6 +238,7 @@ public sealed partial class MainWindow : Window
         if (clearImmediately)
         {
             _photoPages.Clear();
+            _gridIndex = [];
             _totalCount = 0;
             PhotoGrid.SetTotalCount(0, resetScroll: true);
         }
@@ -254,9 +257,18 @@ public sealed partial class MainWindow : Window
         try
         {
             PhotoPage? page;
+            List<GridIndexItem>? freshIndex = null;
             if (replaceAll)
             {
-                page = await Task.Run(() => _services.Repo.ListPhotos(folderId, pageIndex * PageSize, PageSize, opts));
+                // 首屏加载时同步拉取轻量全量索引（2 万条约 10ms / 1.3MB），后续快拖滚动条全程 0 SQLite OFFSET 查询
+                var loaded = await Task.Run(() =>
+                {
+                    var idx = _services.Repo.ListGridIndex(folderId, opts);
+                    var firstPage = _services.Repo.ListPhotos(folderId, pageIndex * PageSize, PageSize, opts with { SkipCount = true });
+                    return (idx, firstPage);
+                });
+                freshIndex = loaded.idx;
+                page = new PhotoPage(loaded.firstPage.Photos, loaded.idx.Count);
             }
             else
             {
@@ -281,6 +293,7 @@ public sealed partial class MainWindow : Window
             if (replaceAll)
             {
                 _photoPages.Clear();
+                if (freshIndex is not null) _gridIndex = freshIndex;
                 _photoPages[pageIndex] = page.Photos;
                 PhotoGrid.SetTotalCount(_totalCount, resetScroll: true);
                 UpdateEmptyState();
@@ -304,6 +317,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private GridIndexItem? GetGridIndex(int index) =>
+        index >= 0 && index < _gridIndex.Count ? _gridIndex[index] : null;
+
     private PhotoItem? GetGridPhoto(int index)
     {
         if (index < 0) return null;
@@ -311,6 +327,17 @@ public sealed partial class MainWindow : Window
         {
             var local = index % PageSize;
             if (local < list.Count) return list[local];
+        }
+        return null;
+    }
+
+    private PhotoItem? GetGridPhotoOrFetch(int index)
+    {
+        var cached = GetGridPhoto(index);
+        if (cached is not null) return cached;
+        if (index >= 0 && index < _gridIndex.Count)
+        {
+            return _services.Repo.GetPhotoById(_gridIndex[index].Id);
         }
         return null;
     }
@@ -726,6 +753,10 @@ public sealed partial class MainWindow : Window
                 {
                     ReloadCurrentView(clearImmediately: false);
                 }
+                if (p.Phase == "done")
+                {
+                    _services.Thumbs.StartAtlasWarmupAndBuild(initialDelayMs: 600);
+                }
             }
             RebuildSidebarList();
             UpdateHeaderText();
@@ -896,7 +927,7 @@ public sealed partial class MainWindow : Window
 
         Func<int, PhotoItem?> getter = source == "map"
             ? i => i >= 0 && i < _gpsPhotos.Count ? _gpsPhotos[i] : null
-            : GetGridPhoto;
+            : GetGridPhotoOrFetch;
         Action<int>? ensure = source == "map"
             ? null
             : i => EnsureGridRange(Math.Max(0, i - 2), Math.Min(_totalCount, i + 3));
@@ -978,6 +1009,17 @@ public sealed partial class MainWindow : Window
                 else next[i] = list[i];
             }
             if (changed) _photoPages[kv.Key] = next;
+        }
+        for (var i = 0; i < _gridIndex.Count; i++)
+        {
+            if (_gridIndex[i].Id == photoId)
+            {
+                var cur = _gridIndex[i];
+                var dummy = new PhotoItem(cur.Id, 0, "", "", null, null, null, null, null, cur.ThumbKey, null, null, null, null, null, null, null, null, null, null, null, cur.Rating, cur.IsFavorite ? 1 : 0);
+                var updated = patch(dummy);
+                _gridIndex[i] = cur with { Rating = (byte)updated.Rating, IsFavorite = updated.IsFavorite };
+                break;
+            }
         }
         for (var i = 0; i < _gpsPhotos.Count; i++)
         {

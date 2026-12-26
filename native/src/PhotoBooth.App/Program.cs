@@ -13,8 +13,8 @@ internal static class Program
             .UsePlatformDetect()
             .With(new SkiaOptions
             {
-                // 默认 28MB 远小于 2K/4K 屏一屏 200+ 张 384px 缩略图+Mipmap 的显存占用，提升至 384MB 彻底消除纹理反复上传掉帧
-                MaxGpuResourceSizeBytes = 384L * 1024 * 1024
+                // 容纳全库 64px RGB565 图集页（2 万张 ≈ 160MB）+ 首屏 384px 高清纹理+Mipmap，确保狂拖与首屏零纹理颠簸
+                MaxGpuResourceSizeBytes = 512L * 1024 * 1024
             })
             .WithInterFont()
             .LogToTrace();
