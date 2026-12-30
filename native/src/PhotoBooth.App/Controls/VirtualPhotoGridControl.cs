@@ -57,9 +57,23 @@ public sealed class VirtualPhotoGridControl : Control
     private CancellationTokenSource _viewportCts = new();
 
     private static readonly Dictionary<long, GridRect> EmptyFlipRects = [];
-    // 复用 DirectWrite 系统字体句柄，绝对禁止在每帧 Render 中调用 SKTypeface.FromFamilyName（单次耗时 3-12ms 会直接掉帧）
-    private static readonly SKTypeface CaptionTypeface = SKTypeface.FromFamilyName("Segoe UI");
+    // 复用 DirectWrite 系统字体句柄，绝对禁止在每帧 Render 中调用 SKTypeface.FromFamilyName（单次耗时 3-12ms 会直接掉帧）。
+    // Skia 的 DrawText 不会像 Avalonia 文字控件那样自动回退字体，标题与"共 N 张"、中文文件名必须用带中文字形的字体。
+    private static readonly SKTypeface CaptionTypeface = CreateCaptionTypeface(SKFontStyle.Normal);
     private static readonly SKTypeface BoldTypeface = SKTypeface.FromFamilyName("Segoe UI", SKFontStyle.Bold);
+
+    private static SKTypeface CreateCaptionTypeface(SKFontStyle style)
+    {
+        foreach (var family in new[] { "Microsoft YaHei UI", "Microsoft YaHei", "SimSun" })
+        {
+            var typeface = SKTypeface.FromFamilyName(family, style);
+            if (typeface is not null && string.Equals(typeface.FamilyName, family, StringComparison.OrdinalIgnoreCase))
+            {
+                return typeface;
+            }
+        }
+        return SKTypeface.FromFamilyName("Segoe UI", style);
+    }
 
     // FLIP 重排动画状态（基于照片 Id，支持连滚打断无缝衔接；字典不可变替换以保证渲染线程安全）
     private bool _flipActive;
