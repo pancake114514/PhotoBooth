@@ -13,6 +13,9 @@ public static partial class WinShellService
     private const uint CfUnicodeText = 13;
     private const uint CfDib = 8;
     private const uint GmemMoveable = 0x0002;
+    private const uint MbOk = 0x00000000;
+    private const uint MbIconError = 0x00000010;
+    private const uint MbSetForeground = 0x00010000;
 
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int SHParseDisplayName(
@@ -43,6 +46,9 @@ public static partial class WinShellService
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool EmptyClipboard();
+
+    [LibraryImport("user32.dll", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int MessageBoxW(nint hWnd, string lpText, string lpCaption, uint uType);
 
     [LibraryImport("user32.dll")]
     private static partial nint SetClipboardData(uint uFormat, nint hMem);
@@ -219,6 +225,19 @@ public static partial class WinShellService
         finally
         {
             converted?.Dispose();
+        }
+    }
+
+    /// <summary>在 Avalonia 尚未初始化或主循环崩溃时，弹出不依赖任何 UI 框架的原生 Windows 错误提示框</summary>
+    public static void ShowErrorMessageBox(string title, string message)
+    {
+        try
+        {
+            _ = MessageBoxW(0, message, title, MbOk | MbIconError | MbSetForeground);
+        }
+        catch
+        {
+            // 极端无桌面会话场景下静默跳过弹窗，日志与 stderr 仍已输出
         }
     }
 }
