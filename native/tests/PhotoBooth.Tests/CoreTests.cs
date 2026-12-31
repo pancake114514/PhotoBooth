@@ -196,8 +196,9 @@ public sealed class CoreTests : IDisposable
         Assert.Equal(0, byDate[2].YearMonth);
         Assert.Equal(0, byDate[3].YearMonth);
 
+        // SQLite COLLATE NOCASE 将 A-Z 折叠为小写 a-z(97-122)，因此 ASCII 顺序为 '2'(50) < '_'(95) < 'i'(105) < '风'
         var byName = repo.ListGridIndex(folder.Id, new PhotoListOptions(SortBy: SortBy.Filename));
-        Assert.Equal(['2', 'I', '#', '风'], byName.Select(x => x.SortInitial).ToArray());
+        Assert.Equal(['2', '#', 'I', '风'], byName.Select(x => x.SortInitial).ToArray());
     }
 
     [Fact]
