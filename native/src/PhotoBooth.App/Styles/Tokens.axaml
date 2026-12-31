@@ -37,6 +37,8 @@
       <Color x:Key="LbToolFgColor">#B8FFFFFF</Color>
       <Color x:Key="LbToolHoverBgColor">#1CFFFFFF</Color>
       <Color x:Key="LbToolHoverFgColor">#FFFFFFFF</Color>
+      <Color x:Key="ScrollThumbColor">#4DFFFFFF</Color>
+      <Color x:Key="ScrollThumbHoverColor">#8CFFFFFF</Color>
     </ResourceDictionary>
 
     <ResourceDictionary x:Key="Light">
@@ -75,6 +77,8 @@
       <Color x:Key="LbToolFgColor">#B8000000</Color>
       <Color x:Key="LbToolHoverBgColor">#14000000</Color>
       <Color x:Key="LbToolHoverFgColor">#EB000000</Color>
+      <Color x:Key="ScrollThumbColor">#3D000000</Color>
+      <Color x:Key="ScrollThumbHoverColor">#73000000</Color>
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 
@@ -107,4 +111,6 @@
   <SolidColorBrush x:Key="LbToolFgBrush" Color="{DynamicResource LbToolFgColor}" />
   <SolidColorBrush x:Key="LbToolHoverBgBrush" Color="{DynamicResource LbToolHoverBgColor}" />
   <SolidColorBrush x:Key="LbToolHoverFgBrush" Color="{DynamicResource LbToolHoverFgColor}" />
+  <SolidColorBrush x:Key="ScrollThumbBrush" Color="{DynamicResource ScrollThumbColor}" />
+  <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="{DynamicResource ScrollThumbHoverColor}" />
 </ResourceDictionary>

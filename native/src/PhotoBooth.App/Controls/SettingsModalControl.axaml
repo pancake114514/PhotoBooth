@@ -6,6 +6,8 @@
     <Border Width="590"
             MaxHeight="720"
             Margin="16,24"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
             CornerRadius="16"
             ClipToBounds="True"
             Background="{DynamicResource BgSidebarBrush}"
@@ -18,14 +20,21 @@
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="设置" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
             <Button x:Name="CloseBtn" Classes="icon-btn" Grid.Column="1" ToolTip.Tip="关闭 (Esc)" Click="OnCloseClick">
-              <TextBlock Text="✕" FontSize="14" />
+              <Path Width="12"
+                    Height="12"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Data="M2.5 2.5 L9.5 9.5 M9.5 2.5 L2.5 9.5"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.6"
+                    StrokeLineCap="Round" />
             </Button>
           </Grid>
         </Border>
 
-        <!-- 滚动主体 -->
-        <ScrollViewer Grid.Row="1" Padding="20,16,20,20">
-          <StackPanel Spacing="20">
+        <!-- 滚动主体（内边距放在内容层 Margin 而非 ScrollViewer.Padding，避免底部被截断） -->
+        <ScrollViewer Grid.Row="1" Padding="0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="20,16,20,24" Spacing="20">
             <!-- 外观 -->
             <StackPanel Spacing="12">
               <TextBlock Text="外观" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource Text3Brush}" />
@@ -178,7 +187,7 @@
                   <StackPanel Spacing="8">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                       <TextBlock Text="缓存路径" VerticalAlignment="Center" />
-                      <Border Padding="7,1" CornerRadius="9" Background="{DynamicResource BgSurface2Brush}">
+                      <Border Padding="7,2,7,1" CornerRadius="9" Background="{DynamicResource BgSurface2Brush}">
                         <TextBlock x:Name="CacheDirTagText" Text="默认" FontSize="10.5" Foreground="{DynamicResource Text2Brush}" />
                       </Border>
                     </StackPanel>

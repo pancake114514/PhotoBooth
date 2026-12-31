@@ -203,8 +203,8 @@
         </Border>
 
         <!-- EXIF 详情 + 路径（右键定位） + 位置 + 迷你地图框 -->
-        <ScrollViewer Grid.Row="3" Padding="16,14,16,16">
-          <StackPanel Spacing="12">
+        <ScrollViewer Grid.Row="3" Padding="0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="16,14,16,18" Spacing="12">
             <Grid x:Name="ExifGrid" ColumnDefinitions="Auto,16,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
               <TextBlock Grid.Row="0" Grid.Column="0" Text="拍摄时间" FontSize="12" Margin="0,0,0,7" Foreground="{DynamicResource Text3Brush}" />
               <TextBlock x:Name="ValTakenAt" Grid.Row="0" Grid.Column="2" FontSize="12" Margin="0,0,0,7" TextWrapping="Wrap" />

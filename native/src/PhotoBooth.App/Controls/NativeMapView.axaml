@@ -58,12 +58,30 @@
             BorderThickness="1">
       <StackPanel>
         <Button Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0"
-                Content="+" FontSize="16" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                Cursor="Hand" Click="OnZoomInClick" />
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Cursor="Hand" Click="OnZoomInClick">
+          <Path Width="12"
+                Height="12"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Data="M6 1.5 V10.5 M1.5 6 H10.5"
+                Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                StrokeThickness="1.6"
+                StrokeLineCap="Round" />
+        </Button>
         <Border Height="1" Background="{DynamicResource BorderStrongBrush}" />
         <Button Width="32" Height="32" Padding="0" Background="Transparent" BorderThickness="0"
-                Content="−" FontSize="16" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                Cursor="Hand" Click="OnZoomOutClick" />
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Cursor="Hand" Click="OnZoomOutClick">
+          <Path Width="12"
+                Height="12"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Data="M1.5 6 H10.5"
+                Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                StrokeThickness="1.6"
+                StrokeLineCap="Round" />
+        </Button>
       </StackPanel>
     </Border>
   </Grid>

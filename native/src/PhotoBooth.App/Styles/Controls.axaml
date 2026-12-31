@@ -1,9 +1,9 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <!-- 通用极简胶囊按钮 -->
+  <!-- 通用极简胶囊按钮（+1px 上内边距补偿 Windows 中文字体基线偏上） -->
   <Style Selector="Button.pill">
     <Setter Property="Height" Value="30" />
-    <Setter Property="Padding" Value="13,0" />
+    <Setter Property="Padding" Value="13,1,13,0" />
     <Setter Property="CornerRadius" Value="15" />
     <Setter Property="Background" Value="{DynamicResource BgActiveBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderStrongBrush}" />
@@ -21,7 +21,7 @@
 
   <Style Selector="Button.pill-sm">
     <Setter Property="Height" Value="26" />
-    <Setter Property="Padding" Value="11,0" />
+    <Setter Property="Padding" Value="11,1,11,0" />
     <Setter Property="CornerRadius" Value="13" />
     <Setter Property="FontSize" Value="12" />
   </Style>
@@ -71,7 +71,7 @@
 
   <Style Selector="Button.seg-btn">
     <Setter Property="Height" Value="26" />
-    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="Padding" Value="12,1,12,0" />
     <Setter Property="CornerRadius" Value="13" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -97,7 +97,7 @@
   <!-- 地图右下角浮层底图切换按钮（明亮/暗黑模式均有清晰选中胶囊底色） -->
   <Style Selector="Button.map-seg-btn">
     <Setter Property="Height" Value="24" />
-    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="Padding" Value="10,1,10,0" />
     <Setter Property="CornerRadius" Value="12" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -124,7 +124,7 @@
   <!-- 过滤胶囊按钮 -->
   <Style Selector="Button.chip">
     <Setter Property="Height" Value="30" />
-    <Setter Property="Padding" Value="11,0" />
+    <Setter Property="Padding" Value="11,1,11,0" />
     <Setter Property="CornerRadius" Value="15" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -194,8 +194,9 @@
   <Style Selector="TextBox.search-input">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Padding" Value="0" />
+    <Setter Property="Padding" Value="0,1,0,0" />
     <Setter Property="MinHeight" Value="24" />
+    <Setter Property="VerticalAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
     <Setter Property="Foreground" Value="{DynamicResource Text1Brush}" />
     <Setter Property="FontSize" Value="12.5" />
@@ -259,5 +260,118 @@
   <Style Selector="Button.lb-tool-btn.on:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+  </Style>
+
+  <!-- 极简细滚动条（去上下箭头、透明无灰底轨道、默认 4px 悬停微扩至 6px，与主网格风格统一） -->
+  <Style Selector="ScrollBar /template/ RepeatButton.sb-track">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="RepeatButton">
+        <Border Background="Transparent" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="ScrollBar:vertical">
+    <Setter Property="Width" Value="10" />
+    <Setter Property="MinWidth" Value="10" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="ScrollBar">
+        <Border Background="Transparent" Padding="0,4">
+          <Track Name="PART_Track"
+                 IsDirectionReversed="True"
+                 Orientation="Vertical"
+                 Minimum="{TemplateBinding Minimum}"
+                 Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}"
+                 ViewportSize="{TemplateBinding ViewportSize}"
+                 DeferThumbDrag="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}">
+            <Track.DecreaseButton>
+              <RepeatButton Name="PART_PageUpButton" Classes="sb-track" Focusable="False" />
+            </Track.DecreaseButton>
+            <Track.IncreaseButton>
+              <RepeatButton Name="PART_PageDownButton" Classes="sb-track" Focusable="False" />
+            </Track.IncreaseButton>
+            <Track.Thumb>
+              <Thumb Name="thumb" Classes="sb-thumb-v" MinHeight="28" />
+            </Track.Thumb>
+          </Track>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="ScrollBar:vertical /template/ Thumb.sb-thumb-v">
+    <Setter Property="Width" Value="4" />
+    <Setter Property="HorizontalAlignment" Value="Right" />
+    <Setter Property="Margin" Value="0,0,2,0" />
+    <Setter Property="Background" Value="{DynamicResource ScrollThumbBrush}" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="Thumb">
+        <Border Background="{TemplateBinding Background}" CornerRadius="3" />
+      </ControlTemplate>
+    </Setter>
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Width" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="ScrollBar:vertical:pointerover /template/ Thumb.sb-thumb-v">
+    <Setter Property="Width" Value="6" />
+    <Setter Property="Background" Value="{DynamicResource ScrollThumbHoverBrush}" />
+  </Style>
+
+  <Style Selector="ScrollBar:horizontal">
+    <Setter Property="Height" Value="10" />
+    <Setter Property="MinHeight" Value="10" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="ScrollBar">
+        <Border Background="Transparent" Padding="4,0">
+          <Track Name="PART_Track"
+                 Orientation="Horizontal"
+                 Minimum="{TemplateBinding Minimum}"
+                 Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}"
+                 ViewportSize="{TemplateBinding ViewportSize}"
+                 DeferThumbDrag="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}">
+            <Track.DecreaseButton>
+              <RepeatButton Name="PART_PageUpButton" Classes="sb-track" Focusable="False" />
+            </Track.DecreaseButton>
+            <Track.IncreaseButton>
+              <RepeatButton Name="PART_PageDownButton" Classes="sb-track" Focusable="False" />
+            </Track.IncreaseButton>
+            <Track.Thumb>
+              <Thumb Name="thumb" Classes="sb-thumb-h" MinWidth="28" />
+            </Track.Thumb>
+          </Track>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="ScrollBar:horizontal /template/ Thumb.sb-thumb-h">
+    <Setter Property="Height" Value="4" />
+    <Setter Property="VerticalAlignment" Value="Bottom" />
+    <Setter Property="Margin" Value="0,0,0,2" />
+    <Setter Property="Background" Value="{DynamicResource ScrollThumbBrush}" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="Thumb">
+        <Border Background="{TemplateBinding Background}" CornerRadius="3" />
+      </ControlTemplate>
+    </Setter>
+    <Setter Property="Transitions">
+      <Transitions>
+        <DoubleTransition Property="Height" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="ScrollBar:horizontal:pointerover /template/ Thumb.sb-thumb-h">
+    <Setter Property="Height" Value="6" />
+    <Setter Property="Background" Value="{DynamicResource ScrollThumbHoverBrush}" />
   </Style>
 </Styles>

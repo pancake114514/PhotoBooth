@@ -643,6 +643,12 @@ public sealed partial class MainWindow : Window
         return btn;
     }
 
+    private static readonly Geometry RescanGlyphGeometry =
+        Geometry.Parse("M11.17 8.69 A4.5 4.5 0 1 1 10.97 4.89 M11.2 2.3 L10.97 4.89 L8.3 4.95");
+
+    private static readonly Geometry CancelScanGlyphGeometry =
+        Geometry.Parse("M3.5 3.5 L10.5 10.5 M10.5 3.5 L3.5 10.5");
+
     private void UpdateHeaderText()
     {
         var activeFolder = _activeFolderId.HasValue ? _folders.FirstOrDefault(f => f.Id == _activeFolderId.Value) : null;
@@ -669,7 +675,7 @@ public sealed partial class MainWindow : Window
 
         var isScanning = activeScan is not null;
         RescanBtn.IsVisible = _folders.Count > 0;
-        RescanBtnGlyph.Text = isScanning ? "✕" : "↻";
+        RescanBtnGlyph.Data = isScanning ? CancelScanGlyphGeometry : RescanGlyphGeometry;
         ToolTip.SetTip(RescanBtn, isScanning ? "取消扫描" : (_isOverview ? "重新扫描全部相册" : "重新扫描"));
 
         if (isScanning && activeScan is not null)
@@ -718,17 +724,31 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private static readonly Geometry StarGlyphGeometry =
+        Geometry.Parse("M6 0.8 L7.55 4.05 L11.1 4.55 L8.5 7.05 L9.15 10.6 L6 8.9 L2.85 10.6 L3.5 7.05 L0.9 4.55 L4.45 4.05 Z");
+
     private void BuildStarFilterButtons()
     {
         StarButtonsPanel.Children.Clear();
         for (var n = 1; n <= 5; n++)
         {
             var starNum = n;
+            var starPath = new Avalonia.Controls.Shapes.Path
+            {
+                Data = StarGlyphGeometry,
+                Width = 11.5,
+                Height = 11.5,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+            };
             var btn = new Button
             {
-                Content = new TextBlock { Text = "★", FontSize = 13 },
+                Content = starPath,
                 Tag = starNum
             };
+            starPath.Bind(Avalonia.Controls.Shapes.Shape.FillProperty,
+                btn.GetObservable(Avalonia.Controls.Primitives.TemplatedControl.ForegroundProperty));
             btn.Classes.Add("star-btn");
             ToolTip.SetTip(btn, $"只看 {starNum} 星照片（再点取消）");
             btn.Click += (_, _) =>
@@ -756,7 +776,7 @@ public sealed partial class MainWindow : Window
             SetClass(child, "on", _exactRating > 0 && n <= _exactRating);
         }
 
-        GtRatingGlyph.Foreground = this.FindResource(_gtRating.HasValue ? "AccentBrush" : "Text3Brush") as IBrush;
+        GtRatingGlyph.Fill = this.FindResource(_gtRating.HasValue ? "AccentBrush" : "Text3Brush") as IBrush;
         ToolTip.SetTip(GtRatingBtn, _gtRating.HasValue ? $"大于 {_gtRating.Value} 星" : "筛选星数大于 N 星的照片");
     }
 
