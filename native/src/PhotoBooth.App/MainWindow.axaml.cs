@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -16,6 +17,10 @@ namespace PhotoBooth.App;
 public sealed partial class MainWindow : Window
 {
     private const int PageSize = 120;
+    private const double SidebarMinWidth = 200.0;
+    private const double SidebarMaxWidth = 400.0;
+    private const double SidebarCollapsedWidth = 20.0;
+    private const double SidebarCollapseDragThreshold = 110.0;
 
     private readonly AppServices _services;
     private readonly NativeUiState _uiState;
@@ -49,6 +54,8 @@ public sealed partial class MainWindow : Window
     private int _totalCount;
     private bool _sidebarCollapsed;
     private double _expandedSidebarWidth = 220;
+    private bool _draggingSidebarSplitter;
+    private double _sidebarWidthBeforeDrag = 220;
     private WindowState _preFullscreenState = WindowState.Normal;
     private string? _sessionBasemapOverride;
     private string _sessionBasemapDefaultBase = "";
@@ -105,6 +112,39 @@ public sealed partial class MainWindow : Window
 
         BuildStarFilterButtons();
         ApplySidebarState();
+
+        // 侧边栏分隔条：支持向左拖过最小宽度阈值（120px）时自动吸附收起，并记住拖拽前的展开宽度
+        SidebarSplitter.DragStarted += (_, _) =>
+        {
+            if (_sidebarCollapsed) return;
+            _draggingSidebarSplitter = true;
+            _sidebarWidthBeforeDrag = Math.Clamp(
+                MainSplitGrid.ColumnDefinitions[0].Width.Value,
+                SidebarMinWidth,
+                SidebarMaxWidth);
+        };
+        SidebarSplitter.DragCompleted += (_, _) =>
+        {
+            if (!_draggingSidebarSplitter) return;
+            _draggingSidebarSplitter = false;
+            if (!_sidebarCollapsed)
+            {
+                _expandedSidebarWidth = Math.Clamp(
+                    MainSplitGrid.ColumnDefinitions[0].Width.Value,
+                    SidebarMinWidth,
+                    SidebarMaxWidth);
+            }
+        };
+        SidebarSplitter.AddHandler(
+            PointerMovedEvent,
+            OnSidebarSplitterPointerMoved,
+            RoutingStrategies.Tunnel | RoutingStrategies.Bubble,
+            handledEventsToo: true);
+        SidebarSplitter.AddHandler(
+            PointerCaptureLostEvent,
+            (_, _) => _draggingSidebarSplitter = false,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
 
         // 绑定 Skia GPU 虚拟照片网格与悬浮滚动条
         PhotoGrid.Bind(_services.Thumbs, GetGridIndex, GetGridPhoto, EnsureGridRange);
@@ -186,6 +226,13 @@ public sealed partial class MainWindow : Window
         {
             _uiState.Width = Width;
             _uiState.Height = Height;
+        }
+        if (!_sidebarCollapsed && MainSplitGrid.ColumnDefinitions[0].Width.Value >= SidebarMinWidth)
+        {
+            _expandedSidebarWidth = Math.Clamp(
+                MainSplitGrid.ColumnDefinitions[0].Width.Value,
+                SidebarMinWidth,
+                SidebarMaxWidth);
         }
         _uiState.SidebarCollapsed = _sidebarCollapsed;
         _uiState.SidebarWidth = _expandedSidebarWidth;
@@ -698,18 +745,43 @@ public sealed partial class MainWindow : Window
         NativeMap.IsVisible = _currentView == "map";
     }
 
-    private void ApplySidebarState()
+    private void OnSidebarSplitterPointerMoved(object? sender, PointerEventArgs e)
     {
+        if (!_draggingSidebarSplitter || _sidebarCollapsed) return;
+        if (!e.GetCurrentPoint(MainSplitGrid).Properties.IsLeftButtonPressed)
+        {
+            _draggingSidebarSplitter = false;
+            return;
+        }
+
+        if (e.GetPosition(MainSplitGrid).X <= SidebarCollapseDragThreshold)
+        {
+            _draggingSidebarSplitter = false;
+            _expandedSidebarWidth = _sidebarWidthBeforeDrag;
+            _sidebarCollapsed = true;
+            e.Pointer.Capture(null);
+            ApplySidebarState(preserveExpandedWidth: true);
+        }
+    }
+
+    private void ApplySidebarState(bool preserveExpandedWidth = false)
+    {
+        _draggingSidebarSplitter = false;
         if (_sidebarCollapsed)
         {
-            if (MainSplitGrid.ColumnDefinitions[0].Width.Value >= 160)
-                _expandedSidebarWidth = MainSplitGrid.ColumnDefinitions[0].Width.Value;
+            if (!preserveExpandedWidth && MainSplitGrid.ColumnDefinitions[0].Width.Value >= SidebarMinWidth)
+            {
+                _expandedSidebarWidth = Math.Clamp(
+                    MainSplitGrid.ColumnDefinitions[0].Width.Value,
+                    SidebarMinWidth,
+                    SidebarMaxWidth);
+            }
             SidebarExpanded.IsVisible = false;
             SidebarCollapsedRail.IsVisible = true;
             SidebarSplitter.IsVisible = false;
-            MainSplitGrid.ColumnDefinitions[0].Width = new GridLength(40);
-            MainSplitGrid.ColumnDefinitions[0].MinWidth = 40;
-            MainSplitGrid.ColumnDefinitions[0].MaxWidth = 40;
+            MainSplitGrid.ColumnDefinitions[0].Width = new GridLength(SidebarCollapsedWidth);
+            MainSplitGrid.ColumnDefinitions[0].MinWidth = SidebarCollapsedWidth;
+            MainSplitGrid.ColumnDefinitions[0].MaxWidth = SidebarCollapsedWidth;
             MainSplitGrid.ColumnDefinitions[1].Width = new GridLength(1);
         }
         else
@@ -717,8 +789,8 @@ public sealed partial class MainWindow : Window
             SidebarExpanded.IsVisible = true;
             SidebarCollapsedRail.IsVisible = false;
             SidebarSplitter.IsVisible = true;
-            MainSplitGrid.ColumnDefinitions[0].MinWidth = 200;
-            MainSplitGrid.ColumnDefinitions[0].MaxWidth = 400;
+            MainSplitGrid.ColumnDefinitions[0].MinWidth = SidebarMinWidth;
+            MainSplitGrid.ColumnDefinitions[0].MaxWidth = SidebarMaxWidth;
             MainSplitGrid.ColumnDefinitions[0].Width = new GridLength(_expandedSidebarWidth);
             MainSplitGrid.ColumnDefinitions[1].Width = new GridLength(4);
         }
