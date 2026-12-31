@@ -225,6 +225,31 @@
           <Grid x:Name="GridContainer">
             <controls:VirtualPhotoGridControl x:Name="PhotoGrid" />
             <controls:OverlayScrollbar x:Name="GridScrollbar" />
+            <!-- 拖动滚动条时跟随滑块的月份/首字母指示胶囊 -->
+            <Border x:Name="ScrollIndicatorBadge"
+                    IsHitTestVisible="False"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="0,0,18,0"
+                    Padding="11,5"
+                    MinWidth="34"
+                    CornerRadius="14"
+                    Background="{DynamicResource GlassBgBrush}"
+                    BorderBrush="{DynamicResource BorderStrongBrush}"
+                    BorderThickness="1"
+                    BoxShadow="0 4 14 0 #40000000"
+                    Opacity="0">
+              <Border.Transitions>
+                <Transitions>
+                  <DoubleTransition Property="Opacity" Duration="0:0:0.16" />
+                </Transitions>
+              </Border.Transitions>
+              <TextBlock x:Name="ScrollIndicatorText"
+                         FontSize="12.5"
+                         FontWeight="SemiBold"
+                         HorizontalAlignment="Center"
+                         Foreground="{DynamicResource Text1Brush}" />
+            </Border>
           </Grid>
 
           <!-- 纯原生 Mapsui 地图视图 -->

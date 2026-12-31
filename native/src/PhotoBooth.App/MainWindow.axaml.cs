@@ -21,6 +21,9 @@ public sealed partial class MainWindow : Window
     private readonly NativeUiState _uiState;
     private readonly DispatcherTimer _searchDebounce;
     private readonly DispatcherTimer _toastTimer;
+    private readonly DispatcherTimer _scrollIndicatorHideTimer;
+    private readonly TranslateTransform _scrollIndicatorTransform = new();
+    private string _lastScrollIndicatorLabel = "";
 
     private List<FolderItem> _folders = [];
     private bool _isOverview = true;
@@ -89,14 +92,34 @@ public sealed partial class MainWindow : Window
             NoticeToast.IsVisible = false;
         };
 
+        ScrollIndicatorBadge.RenderTransform = _scrollIndicatorTransform;
+        _scrollIndicatorHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(360) };
+        _scrollIndicatorHideTimer.Tick += (_, _) =>
+        {
+            _scrollIndicatorHideTimer.Stop();
+            if (!GridScrollbar.IsDragging)
+            {
+                ScrollIndicatorBadge.Opacity = 0;
+            }
+        };
+
         BuildStarFilterButtons();
         ApplySidebarState();
 
         // 绑定 Skia GPU 虚拟照片网格与悬浮滚动条
         PhotoGrid.Bind(_services.Thumbs, GetGridIndex, GetGridPhoto, EnsureGridRange);
-        PhotoGrid.ScrollMetricsChanged += (top, vh, ch, reveal) => GridScrollbar.UpdateMetrics(top, vh, ch, reveal);
+        PhotoGrid.ScrollMetricsChanged += (top, vh, ch, reveal) =>
+        {
+            GridScrollbar.UpdateMetrics(top, vh, ch, reveal);
+            if (GridScrollbar.IsDragging) UpdateScrollIndicator(top, show: true);
+        };
+        GridScrollbar.DragStarted += () => UpdateScrollIndicator(PhotoGrid.ScrollTop, show: true);
         GridScrollbar.ScrollRequested += top => PhotoGrid.ScrollTo(top, revealScrollbar: true, fromScrollbarDrag: true);
-        GridScrollbar.DragEnded += () => PhotoGrid.NotifyScrollbarDragEnded();
+        GridScrollbar.DragEnded += () =>
+        {
+            PhotoGrid.NotifyScrollbarDragEnded();
+            HideScrollIndicator(immediate: false);
+        };
         PhotoGrid.CellSizeChanged += cell => _uiState.Cell = cell;
         PhotoGrid.PhotoActivated += OnPhotoActivated;
         PhotoGrid.PhotoContextMenuRequested += OnPhotoContextMenuRequested;
@@ -152,6 +175,7 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
+        _scrollIndicatorHideTimer.Stop();
         _services.Scanner.ProgressChanged -= OnScanProgress;
         PhotoGrid.Detach();
         NativeMap.Detach();
@@ -208,6 +232,7 @@ public sealed partial class MainWindow : Window
 
     private void ReloadCurrentView(bool clearImmediately)
     {
+        HideScrollIndicator(immediate: true);
         if (_folders.Count == 0 || (!_isOverview && !_activeFolderId.HasValue))
         {
             _loadSeq++;
@@ -319,6 +344,86 @@ public sealed partial class MainWindow : Window
 
     private GridIndexItem? GetGridIndex(int index) =>
         index >= 0 && index < _gridIndex.Count ? _gridIndex[index] : null;
+
+    private string? FormatScrollIndicatorLabel(int anchorIndex)
+    {
+        if (_gridIndex.Count == 0 || anchorIndex < 0 || anchorIndex >= _gridIndex.Count) return null;
+
+        if (_sortBy == SortBy.Filename)
+        {
+            var initial = _gridIndex[anchorIndex].SortInitial;
+            return initial == '\0' ? "#" : initial.ToString();
+        }
+
+        var ym = _gridIndex[anchorIndex].YearMonth;
+        if (ym <= 0)
+        {
+            // 个别照片缺少时间戳时，就近扫描同行及相邻照片避免气泡闪烁
+            for (var delta = 1; delta <= 16; delta++)
+            {
+                if (anchorIndex - delta >= 0 && _gridIndex[anchorIndex - delta].YearMonth > 0)
+                {
+                    ym = _gridIndex[anchorIndex - delta].YearMonth;
+                    break;
+                }
+                if (anchorIndex + delta < _gridIndex.Count && _gridIndex[anchorIndex + delta].YearMonth > 0)
+                {
+                    ym = _gridIndex[anchorIndex + delta].YearMonth;
+                    break;
+                }
+            }
+        }
+        return ym > 0 ? $"{ym / 100}年{ym % 100}月" : "未知日期";
+    }
+
+    private void UpdateScrollIndicator(double scrollTop, bool show)
+    {
+        if (_currentView != "grid" || !GridContainer.IsVisible || _gridIndex.Count == 0)
+        {
+            HideScrollIndicator(immediate: true);
+            return;
+        }
+
+        var anchorIndex = PhotoGrid.GetAnchorIndexForScroll(scrollTop);
+        var label = FormatScrollIndicatorLabel(anchorIndex);
+        if (string.IsNullOrEmpty(label))
+        {
+            HideScrollIndicator(immediate: true);
+            return;
+        }
+
+        if (!string.Equals(label, _lastScrollIndicatorLabel, StringComparison.Ordinal))
+        {
+            _lastScrollIndicatorLabel = label;
+            ScrollIndicatorText.Text = label;
+        }
+
+        var badgeH = ScrollIndicatorBadge.Bounds.Height > 0 ? ScrollIndicatorBadge.Bounds.Height : 28.0;
+        var containerH = GridContainer.Bounds.Height;
+        var maxY = Math.Max(8.0, containerH - badgeH - 8.0);
+        var y = Math.Clamp(GridScrollbar.ThumbCenterY - badgeH / 2.0, 8.0, maxY);
+        _scrollIndicatorTransform.Y = y;
+
+        if (show)
+        {
+            _scrollIndicatorHideTimer.Stop();
+            if (ScrollIndicatorBadge.Opacity < 1) ScrollIndicatorBadge.Opacity = 1;
+        }
+    }
+
+    private void HideScrollIndicator(bool immediate)
+    {
+        _scrollIndicatorHideTimer.Stop();
+        if (immediate)
+        {
+            ScrollIndicatorBadge.Opacity = 0;
+            return;
+        }
+        if (ScrollIndicatorBadge.Opacity > 0)
+        {
+            _scrollIndicatorHideTimer.Start();
+        }
+    }
 
     private PhotoItem? GetGridPhoto(int index)
     {
@@ -775,10 +880,12 @@ public sealed partial class MainWindow : Window
 
     private void OnViewMapClick(object? sender, RoutedEventArgs e)
     {
+        HideScrollIndicator(immediate: true);
         _currentView = "map";
         SetClass(ViewGridBtn, "on", false);
         SetClass(ViewMapBtn, "on", true);
         SortBtn.IsEnabled = false;
+        NativeMap.ResetNoteDismissed();
         UpdateEmptyState();
         LoadGpsAsync();
     }

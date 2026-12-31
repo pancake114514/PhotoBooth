@@ -94,6 +94,28 @@ public sealed class VirtualPhotoGridControl : Control
     public event Action<double, double, double, bool>? ScrollMetricsChanged;
     public event Action<PhotoItem, Point>? PhotoContextMenuRequested;
 
+    public double ScrollTop => _scrollTop;
+
+    /// <summary>根据滚动位置 O(1) 反查当前对应的照片下标（按滚动比例线性覆盖首张到末张）</summary>
+    public int GetAnchorIndexForScroll(double scrollTop)
+    {
+        if (_totalCount <= 0 || ActiveLayoutWidth <= 0) return -1;
+        var m = GridGeometry.ComputeMetrics(ActiveLayoutWidth, _cellSize);
+        if (m.Cols <= 0 || m.Stride <= 0) return -1;
+        var totalRows = (int)Math.Ceiling((double)_totalCount / m.Cols);
+        if (totalRows <= 0) return -1;
+
+        var maxScroll = ComputeCurrentMaxScroll();
+        var clamped = Math.Clamp(scrollTop, 0.0, maxScroll);
+        var ratio = maxScroll > 1.0 ? clamped / maxScroll : 0.0;
+        var sampleY = clamped + ratio * Math.Max(0.0, Bounds.Height - BottomPadding);
+        var row = Math.Clamp((int)Math.Floor(sampleY / m.Stride), 0, totalRows - 1);
+        var col = (row == totalRows - 1 && ratio > 0.995)
+            ? (_totalCount - 1) % m.Cols
+            : 0;
+        return Math.Clamp(row * m.Cols + col, 0, _totalCount - 1);
+    }
+
     public int CellSize
     {
         get => _cellSize;
@@ -1012,13 +1034,40 @@ public sealed class VirtualPhotoGridControl : Control
             var overscan = _flipActive ? 3 : 1;
             var range = GridGeometry.ComputeVirtualRange(_totalCount, m, _scrollTop, Bounds.Height, overscanRows: overscan);
 
-            // 非 FLIP 静止/滚动态铺统一 2px 缝隙底色；FLIP 飞行期间改由每张卡片自带 2px 边缝，避免拖出大块灰底
+            // 非 FLIP 静止/滚动态铺统一 2px 缝隙底色；FLIP 飞行期间改由每张卡片自带 2px 边缝，避免拖出大块灰底。
+            // 最后一行未铺满时仅在有卡片的列范围内铺缝隙底色，避免右侧空白区域露出灰色背景块。
             if (!_flipActive)
             {
-                var contentBottomY = (float)(range.ContentHeight - _scrollTop);
-                if (contentBottomY > 0)
+                var viewH = (float)Bounds.Height;
+                var lastRowCount = _totalCount % m.Cols;
+                var fullRows = lastRowCount == 0 ? range.TotalRows : range.TotalRows - 1;
+                var fullBottomY = fullRows > 0
+                    ? (float)(fullRows * m.Stride - GridGeometry.GridGap - _scrollTop)
+                    : 0f;
+
+                if (fullRows > 0 && fullBottomY > 0f)
                 {
-                    canvas.DrawRect(0, 0, (float)_layoutWidth, Math.Min((float)Bounds.Height, contentBottomY), paints.SeamPaint);
+                    var topY = Math.Max(0f, (float)-_scrollTop);
+                    var botY = Math.Min(viewH, fullBottomY);
+                    if (botY > topY)
+                    {
+                        canvas.DrawRect(0f, topY, (float)_layoutWidth, botY - topY, paints.SeamPaint);
+                    }
+                }
+
+                if (lastRowCount > 0)
+                {
+                    var lastTopRaw = fullRows > 0
+                        ? fullBottomY - 1f
+                        : (float)-_scrollTop;
+                    var lastBotRaw = (float)(range.ContentHeight - _scrollTop);
+                    var topY = Math.Max(0f, lastTopRaw);
+                    var botY = Math.Min(viewH, lastBotRaw);
+                    if (botY > topY)
+                    {
+                        var lastRowWidth = (float)(lastRowCount * m.Stride);
+                        canvas.DrawRect(0f, topY, lastRowWidth, botY - topY, paints.SeamPaint);
+                    }
                 }
             }
 

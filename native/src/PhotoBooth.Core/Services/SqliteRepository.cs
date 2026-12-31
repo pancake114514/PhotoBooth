@@ -335,7 +335,7 @@ public sealed class SqliteRepository : IDisposable
             var (whereSql, parameters) = BuildFilterWhere(folderId, opts);
             var list = new List<GridIndexItem>(1024);
             using var cmd = _conn.CreateCommand();
-            cmd.CommandText = $"SELECT id, path, thumb_path, rating, favorite FROM photos WHERE {whereSql} ORDER BY {orderBy}";
+            cmd.CommandText = $"SELECT id, path, thumb_path, rating, favorite, COALESCE(taken_at, mtime), filename FROM photos WHERE {whereSql} ORDER BY {orderBy}";
             AddParameters(cmd, parameters);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -344,10 +344,34 @@ public sealed class SqliteRepository : IDisposable
                 var key = r.IsDBNull(2) ? ThumbPaths.ComputeThumbFileName(r.GetString(1)) : r.GetString(2);
                 var rating = (byte)Math.Clamp(r.GetInt32(3), 0, 5);
                 var fav = r.GetInt32(4) == 1;
-                list.Add(new GridIndexItem(id, key, rating, fav));
+                var yearMonth = r.IsDBNull(5) ? 0 : TimestampToYearMonth(r.GetInt64(5));
+                var initial = ComputeSortInitial(r.IsDBNull(6) ? null : r.GetString(6));
+                list.Add(new GridIndexItem(id, key, rating, fav, yearMonth, initial));
             }
             return list;
         }
+    }
+
+    private static readonly long MinUnixMs = DateTimeOffset.MinValue.ToUnixTimeMilliseconds();
+    private static readonly long MaxUnixMs = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+
+    public static int TimestampToYearMonth(long tsMs)
+    {
+        if (tsMs <= 0 || tsMs < MinUnixMs || tsMs > MaxUnixMs) return 0;
+        var dt = DateTimeOffset.FromUnixTimeMilliseconds(tsMs).ToLocalTime();
+        return dt.Year * 100 + dt.Month;
+    }
+
+    public static char ComputeSortInitial(string? filename)
+    {
+        if (string.IsNullOrWhiteSpace(filename)) return '#';
+        var span = filename.AsSpan().TrimStart();
+        if (span.IsEmpty) return '#';
+        var c = span[0];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return char.ToUpperInvariant(c);
+        if (c >= '0' && c <= '9') return c;
+        if (char.IsLetter(c)) return char.ToUpperInvariant(c);
+        return '#';
     }
 
     /// <summary>按默认总览时间倒序返回全库缩略图键，供 64px 纹理图集按相邻浏览顺序打包</summary>

@@ -5,19 +5,34 @@
   <Grid Background="{DynamicResource BgSurfaceBrush}">
     <mapsui:MapControl x:Name="MapCtrl" />
 
-    <!-- 顶部无 GPS / 统计提示胶囊 -->
+    <!-- 顶部无 GPS / 统计提示胶囊（可手动关闭，每次切换回地图视图时重新弹出） -->
     <Border x:Name="NotePill"
             IsVisible="False"
-            IsHitTestVisible="False"
             HorizontalAlignment="Center"
             VerticalAlignment="Top"
             Margin="0,12,0,0"
-            Padding="14,6"
+            Padding="14,5,6,5"
             CornerRadius="15"
-            Background="{DynamicResource BgElevatedBrush}"
+            Background="{DynamicResource GlassBgBrush}"
             BorderBrush="{DynamicResource BorderStrongBrush}"
             BorderThickness="1">
-      <TextBlock x:Name="NoteText" FontSize="12" Foreground="{DynamicResource Text1Brush}" />
+      <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+        <TextBlock x:Name="NoteText" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Text1Brush}" />
+        <Button x:Name="CloseNoteBtn"
+                Classes="icon-btn"
+                Width="20"
+                Height="20"
+                CornerRadius="10"
+                ToolTip.Tip="关闭提示"
+                Click="OnCloseNoteClick">
+          <Path Width="8"
+                Height="8"
+                Data="M1 1 L7 7 M7 1 L1 7"
+                Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                StrokeThickness="1.5"
+                StrokeLineCap="Round" />
+        </Button>
+      </StackPanel>
     </Border>
 
     <!-- 右下角底图切换胶囊 -->

@@ -156,6 +156,51 @@ public sealed class CoreTests : IDisposable
     }
 
     [Fact]
+    public void SqliteRepository_GridIndexIncludesYearMonthAndSortInitial()
+    {
+        var dir = CreateTempDir("pb-idx-");
+        var dbPath = Path.Combine(dir, "photobooth.db");
+        using var repo = new SqliteRepository(dbPath);
+        var folder = repo.AddFolder(@"D:\Photos\Idx", "Idx");
+
+        var dtTaken = new DateTimeOffset(2025, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var dtMtime = new DateTimeOffset(2024, 11, 2, 12, 0, 0, TimeSpan.Zero);
+        var expectedTakenYm = dtTaken.ToLocalTime().Year * 100 + dtTaken.ToLocalTime().Month;
+        var expectedMtimeYm = dtMtime.ToLocalTime().Year * 100 + dtMtime.ToLocalTime().Month;
+
+        repo.ScanBegin(folder.Id);
+        repo.FlushScanBatch(folder.Id,
+        [
+            new PhotoUpsertRecord(folder.Id, @"D:\Photos\Idx\img_01.jpg", "img_01.jpg", 100, dtMtime.ToUnixTimeMilliseconds(), 100, 100, "jpg",
+                ThumbPaths.ComputeThumbFileName(@"D:\Photos\Idx\img_01.jpg"), dtTaken.ToUnixTimeMilliseconds(), null, null, null, null, null, null, null, null, null, null),
+            new PhotoUpsertRecord(folder.Id, @"D:\Photos\Idx\2024_pic.jpg", "2024_pic.jpg", 100, dtMtime.ToUnixTimeMilliseconds(), 100, 100, "jpg",
+                ThumbPaths.ComputeThumbFileName(@"D:\Photos\Idx\2024_pic.jpg"), null, null, null, null, null, null, null, null, null, null, null),
+            new PhotoUpsertRecord(folder.Id, @"D:\Photos\Idx\风景.jpg", "风景.jpg", 100, null, 100, 100, "jpg",
+                ThumbPaths.ComputeThumbFileName(@"D:\Photos\Idx\风景.jpg"), null, null, null, null, null, null, null, null, null, null, null),
+            new PhotoUpsertRecord(folder.Id, @"D:\Photos\Idx\_draft.png", "_draft.png", 100, null, 100, 100, "png",
+                ThumbPaths.ComputeThumbFileName(@"D:\Photos\Idx\_draft.png"), null, null, null, null, null, null, null, null, null, null, null)
+        ], [
+            @"D:\Photos\Idx\img_01.jpg",
+            @"D:\Photos\Idx\2024_pic.jpg",
+            @"D:\Photos\Idx\风景.jpg",
+            @"D:\Photos\Idx\_draft.png"
+        ]);
+        Assert.Empty(repo.ScanEnd(folder.Id));
+
+        var byDate = repo.ListGridIndex(folder.Id, new PhotoListOptions(SortBy: SortBy.TakenDesc));
+        Assert.Equal(4, byDate.Count);
+        Assert.Equal(expectedTakenYm, byDate[0].YearMonth);
+        Assert.Equal('I', byDate[0].SortInitial);
+        Assert.Equal(expectedMtimeYm, byDate[1].YearMonth);
+        Assert.Equal('2', byDate[1].SortInitial);
+        Assert.Equal(0, byDate[2].YearMonth);
+        Assert.Equal(0, byDate[3].YearMonth);
+
+        var byName = repo.ListGridIndex(folder.Id, new PhotoListOptions(SortBy: SortBy.Filename));
+        Assert.Equal(['2', 'I', '#', '风'], byName.Select(x => x.SortInitial).ToArray());
+    }
+
+    [Fact]
     public void ExifReader_FindsEmbeddedTiffOffsets()
     {
         byte[] sample = [0x00, 0x01, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x99];

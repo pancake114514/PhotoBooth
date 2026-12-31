@@ -38,6 +38,8 @@ public sealed partial class NativeMapView : UserControl
     private bool _pendingFit;
     private bool _clusterRefreshQueued;
     private bool _dirtyWhileHidden;
+    private bool _hasState;
+    private bool _noteDismissed;
 
     private MemoryLayer? _markerLayer;
     private double _lastClusterResolution = -1;
@@ -87,11 +89,22 @@ public sealed partial class NativeMapView : UserControl
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == IsVisibleProperty && IsVisible && _dirtyWhileHidden)
+        if (change.Property == IsVisibleProperty && IsVisible)
         {
-            _dirtyWhileHidden = false;
-            MapCtrl.RefreshGraphics();
+            _noteDismissed = false;
+            if (_hasState) UpdateNotePill();
+            if (_dirtyWhileHidden)
+            {
+                _dirtyWhileHidden = false;
+                MapCtrl.RefreshGraphics();
+            }
         }
+    }
+
+    public void ResetNoteDismissed()
+    {
+        _noteDismissed = false;
+        if (_hasState && IsVisible) UpdateNotePill();
     }
 
     public void UpdateState(
@@ -115,6 +128,7 @@ public sealed partial class NativeMapView : UserControl
         _isDark = isDark;
         _osmProxyMode = osmProxyMode;
         _osmProxyUrl = osmProxyUrl;
+        _hasState = true;
 
         SyncBasemapButtons();
         UpdateNotePill();
@@ -471,6 +485,12 @@ public sealed partial class NativeMapView : UserControl
 
     private void UpdateNotePill()
     {
+        if (_noteDismissed)
+        {
+            NotePill.IsVisible = false;
+            return;
+        }
+
         if (_photos.Count == 0)
         {
             NoteText.Text = _isOverview ? "暂无带位置信息的照片" : "该文件夹暂无带位置信息的照片";
@@ -485,6 +505,12 @@ public sealed partial class NativeMapView : UserControl
         {
             NotePill.IsVisible = false;
         }
+    }
+
+    private void OnCloseNoteClick(object? sender, RoutedEventArgs e)
+    {
+        _noteDismissed = true;
+        NotePill.IsVisible = false;
     }
 
     private void OnZoomInClick(object? sender, RoutedEventArgs e) => MapCtrl.Map.Navigator.ZoomIn(duration: 180);

@@ -60,12 +60,14 @@ public sealed record PhotoPage(
     int Total
 );
 
-/// <summary>虚拟网格常驻内存轻量索引（2 万张仅 ~1.3MB），狂拖进度条全程零 SQLite OFFSET 查询</summary>
+/// <summary>虚拟网格常驻内存轻量索引（2 万张仅 ~1.4MB），狂拖进度条全程零 SQLite OFFSET 查询</summary>
 public readonly record struct GridIndexItem(
     long Id,
     string ThumbKey,
     byte Rating,
-    bool IsFavorite
+    bool IsFavorite,
+    int YearMonth = 0,
+    char SortInitial = '\0'
 );
 
 public sealed record GpsPhotoList(

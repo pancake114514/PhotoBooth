@@ -27,7 +27,13 @@ public sealed class OverlayScrollbar : Control
     private readonly DispatcherTimer _hideTimer;
     private long _lastTimerResetTick;
 
+    public bool IsDragging => _dragging;
+    public double ThumbTop => _thumbTop;
+    public double ThumbHeight => _thumbHeight;
+    public double ThumbCenterY => _thumbTop + _thumbHeight / 2.0;
+
     public event Action<double>? ScrollRequested;
+    public event Action? DragStarted;
     public event Action? DragEnded;
 
     public OverlayScrollbar()
@@ -178,18 +184,20 @@ public sealed class OverlayScrollbar : Control
             _dragStartScroll = _scrollTop;
             e.Pointer.Capture(this);
             Reveal();
+            DragStarted?.Invoke();
             InvalidateVisual();
         }
         else
         {
             // 点击轨道直接跳转到对应比例
             var ratio = Math.Clamp((y - TrackPad - _thumbHeight / 2.0) / maxThumbTop, 0.0, 1.0);
-            ScrollRequested?.Invoke(ratio * maxScroll);
             _dragging = true;
             _dragStartY = y;
             _dragStartScroll = ratio * maxScroll;
             e.Pointer.Capture(this);
             Reveal();
+            DragStarted?.Invoke();
+            ScrollRequested?.Invoke(ratio * maxScroll);
         }
         e.Handled = true;
     }
